@@ -1,0 +1,104 @@
+<div class="pane on" id="p-vg">
+  <div id="v12_hero_ui" class="hero">
+    <div>
+      <div class="eb">INTELIGÊNCIA EM FOMENTO · NEI · SENAI CIMATEC</div>
+      <h2>RADAR DA INOVAÇÃO</h2>
+      <div class="hsub">{{ app_subtitle }}</div>
+      <div class="upd">Base atualizada em {{ last_update_str }}.</div>
+      <button id="btn_hero_explore" type="button" class="cta">EXPLORAR OPORTUNIDADES →</button>
+    </div>
+    <div class="hk" id="v12_hero_kpis"></div>
+  </div>
+
+  <div id="v12_ticker_ui"></div>
+
+  <div class="cs vgr">
+    <div class="hd2">
+      <div>
+        <div class="eb2">PANORAMA VISUAL · CHAMADAS ABERTAS</div>
+        <h3>RADAR DE <span>OPORTUNIDADES</span> DO ECOSSISTEMA SENAI CIMATEC</h3>
+      </div>
+    </div>
+    <p class="nar">Cada ponto no radar é uma chamada aberta aderente a um campus ou unidade: quanto mais perto do centro, mais próximo o prazo limite. Passe o mouse sobre um ponto para ver os detalhes ou clique na unidade para explorar seus editais.</p>
+    <div class="g2c">
+      <div class="cc">
+        <div class="rhd">
+          <h4>Radar de oportunidades</h4>
+          <div class="rsel">
+            <i class="fa-solid fa-clock"></i>
+            <select id="v12_radar_band_sel">
+              <option value="">Todos os prazos</option>
+              <option value="u">Urgente · menos de 15 dias</option>
+              <option value="m">Próximo · 15 a 45 dias</option>
+              <option value="l">Planejável · mais de 45 dias</option>
+            </select>
+          </div>
+          <a id="v12_radar_clear" href="#" class="rclr">Limpar filtros</a>
+        </div>
+        <div class="sb">Distância do centro: prazo limite · cor: urgência · forma: abrangência · anéis em 14, 30 e 60 dias</div>
+        <div class="radw" id="radw">
+          <div class="rin" id="rin"></div>
+          <div class="rtip" id="rtip"></div>
+        </div>
+        <div class="rleg">
+          <span class="lgp" data-rp="u"><i class="d" style="background:#ff9f43"></i>Urgente (&lt; 15 d)</span>
+          <span class="lgp" data-rp="m"><i class="d" style="background:#2aa8f2"></i>Próximo (15 a 45 d)</span>
+          <span class="lgp" data-rp="l"><i class="d" style="background:#3ecf8e"></i>Planejável (&gt; 45 d)</span>
+          <span class="lgp" data-ra="BA">▲ Bahia</span>
+          <span class="lgp" data-ra="BR">● Brasil</span>
+          <span class="lgp" data-ra="INT">■ Internacional</span>
+        </div>
+        <div class="note" style="text-align:center;margin-top:6px">Passe o mouse sobre os pontos para ver detalhes ou na legenda para filtrar; clique para abrir a chamada. O filtro de prazo acima coordena com a lista ao lado.</div>
+      </div>
+
+      <div class="cc">
+        <h4><span>Chamadas abertas</span><a id="v12_chamadas_ver_todas" href="#">Ver todas →</a></h4>
+        <div class="sb">Clique para abrir detalhes · ordenadas pelo prazo mais próximo</div>
+        <div id="dest"></div>
+        <div class="note">Exclui contratações de serviço e chamadas com restrição de elegibilidade ao CIMATEC.</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="bol0">
+    <div class="bolh"><i class="fa-solid fa-newspaper"></i>BOLETINS &amp; RELATÓRIOS INSTITUCIONAIS</div>
+    <div class="bolw">
+      <div class="bolt">
+        <button type="button" id="bt_sem" data-bt-toggle="sem"><i class="fa-solid fa-file-lines"></i>Boletim Semanal (Segunda-feira)</button>
+        <button type="button" id="bt_men" data-bt-toggle="men"><i class="fa-solid fa-chart-column"></i>Revisão Mensal (Dia 1º do Mês)</button>
+      </div>
+      <div class="bpanel" id="bp-sem">
+        <div class="bin">
+          <div class="binh">
+            <div>
+              <h5>Boletim Semanal de Oportunidades (Últimos 7 dias)</h5>
+              <div class="sd">Editais e chamadas identificadas ou atualizadas desde a segunda-feira anterior.</div>
+            </div>
+            <div class="no-print" style="display:flex;gap:6px;flex-wrap:wrap">
+              <button id="btn_generate_weekly" type="button" class="bb1"><i class="fa-solid fa-rotate"></i> Atualizar Boletim</button>
+              <a id="btn_dl_weekly_html" href="/api/bulletins/sem?download=html" class="bb2" style="text-decoration:none">Baixar HTML</a>
+              <a id="btn_dl_weekly_md" href="/api/bulletins/sem?download=md" class="bb3" style="text-decoration:none">Baixar Markdown</a>
+            </div>
+          </div>
+          <div id="weekly_bulletin_preview_ui"></div>
+        </div>
+      </div>
+      <div class="bpanel" id="bp-men">
+        <div class="bin">
+          <div class="binh">
+            <div>
+              <h5>Revisão Mensal de Oportunidades (Dia 1º do Mês)</h5>
+              <div class="sd">Consolidado das chamadas abertas com prazo no mês e aderentes por unidade.</div>
+            </div>
+            <div class="no-print" style="display:flex;gap:6px;flex-wrap:wrap">
+              <button id="btn_generate_monthly" type="button" class="bb1"><i class="fa-solid fa-rotate"></i> Atualizar Boletim</button>
+              <a id="btn_dl_monthly_html" href="/api/bulletins/men?download=html" class="bb2" style="text-decoration:none">Baixar HTML</a>
+              <a id="btn_dl_monthly_md" href="/api/bulletins/men?download=md" class="bb3" style="text-decoration:none">Baixar Markdown</a>
+            </div>
+          </div>
+          <div id="monthly_review_preview_ui"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>

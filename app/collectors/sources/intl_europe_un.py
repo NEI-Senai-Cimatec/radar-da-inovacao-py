@@ -1,0 +1,304 @@
+"""Coletores multilaterais e europeus: UNDP Brasil, DAAD Brasil, Alexander von Humboldt e World Bank."""
+from __future__ import annotations
+
+import json
+import re
+import time
+from typing import Any
+
+import httpx
+from bs4 import BeautifulSoup
+
+from app.collectors.transport import (
+    build_scrape_headers,
+    extract_meta_title,
+    extract_page_summary,
+    extract_structured_page_text,
+    fetch_playwright_page,
+    make_base_record,
+    make_id,
+    parse_money_text,
+    resolve_url,
+    safe_request_page,
+)
+from app.domain.schedule import extract_submission_deadline_strict
+from app.domain.status import parse_date_safe, status_today
+from app.domain.text_search import normalize_ws
+
+
+def collect_undp(source_row: dict[str, Any], max_pages: int = 5, max_records: int = 30) -> dict[str, Any]:
+    url = "https://public-components.undp.org/?comp=proc_notices&cty_id_c=BRA&style_type=table"
+    hdrs = build_scrape_headers(referer="https://www.undp.org/pt/brazil/licitacoes")
+    raw_txt = ""
+    for attempt in range(3):
+        try:
+            with httpx.Client(timeout=20.0, follow_redirects=True) as client:
+                r = client.get(url, headers=hdrs)
+            if r.status_code == 200 and r.text:
+                raw_txt = r.text
+                break
+        except Exception:
+            time.sleep(1.5 * (attempt + 1))
+    if not raw_txt:
+        return {"records": [], "paginas": 0, "state": "erro_rede", "mensagem": "Falha ao consultar UNDP component"}
+
+    idx = raw_txt.find('{"recordcount":')
+    if idx < 0:
+        return {"records": [], "paginas": 1, "state": "erro_parser", "mensagem": "Payload JSONP UNDP não encontrado"}
+    end = raw_txt.rfind(")")
+    json_str = raw_txt[idx:end] if end > idx else raw_txt[idx:]
+    try:
+        parsed = json.loads(json_str)
+    except Exception as exc:
+        return {"records": [], "paginas": 1, "state": "erro_parser", "mensagem": str(exc)}
+
+    data = parsed.get("data") or {}
+    titles = data.get("title") or []
+    links = data.get("link") or []
+    posted_l = data.get("posted_d") or []
+    deadlines = data.get("deadline") or []
+    areas = data.get("area_desc") or []
+
+    records: list[dict[str, Any]] = []
+    for i in range(min(len(titles), max_records)):
+        tit = re.sub(r"\s*-\s*UNDP\s*-\s*BRAZIL\s*$", "", str(titles[i] or ""), flags=re.IGNORECASE).strip()
+        raw_lk = str(links[i] if i < len(links) else "")
+        m_id = re.search(r"nego_id=(\d+)", raw_lk)
+        det_url = f"https://procurement-notices.undp.org/view_negotiation.cfm?nego_id={m_id.group(1)}" if m_id else raw_lk
+        dl = parse_date_safe(deadlines[i] if i < len(deadlines) else None)
+        pub = parse_date_safe(posted_l[i] if i < len(posted_l) else None)
+        area_val = str(areas[i] if i < len(areas) else "").strip()
+        if area_val == "OTHER":
+            area_val = "Multitemático"
+        records.append(make_base_record(
+            id_registro=make_id("undp", tit, det_url),
+            entidade="UNDP",
+            pais_origem="Brasil",
+            titulo=tit,
+            descricao_resumida=tit,
+            tipo_oportunidade="Licitação",
+            area_tematica=area_val or None,
+            publico_alvo="Empresas, consultores",
+            instituicao_financiadora="United Nations Development Programme",
+            data_publicacao=pub.isoformat() if pub else None,
+            data_limite=dl.isoformat() if dl else None,
+            status_oportunidade="aberto" if (dl and dl >= status_today()) else "desconhecido",
+            link_origem="https://www.undp.org/pt/brazil/licitacoes",
+            link_detalhe=det_url,
+            idioma="pt",
+            localidade="Brasil",
+            fonte_oficial="undp",
+        ))
+    return {"records": records, "paginas": 1, "state": "sucesso" if records else "vazio_confirmado"}
+
+
+def collect_daad(source_row: dict[str, Any], max_pages: int = 5, max_records: int = 40) -> dict[str, Any]:
+    base_url = "https://www.daad-brasil.org/pt/bolsas/busca/"
+    records: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    pg_count = 0
+
+    for pg in range(1, min(max_pages, 10) + 1):
+        url = (
+            f"{base_url}?type=a&q=&status=0&subject=0&onlydaad=0&detail_to_show=0"
+            f"&target=48&origin=48&tab=&intention=&pg={pg}"
+        )
+        res = safe_request_page(url, timeout=20.0, use_browser_fallback=True)
+        if not res.get("ok"):
+            break
+        soup = BeautifulSoup(res["html"], "lxml")
+        items = soup.select("li.c-scholarship-list__item")
+        if not items:
+            break
+        pg_count += 1
+        for li in items:
+            a_tit = li.select_one("h3 > a")
+            tit = normalize_ws(a_tit.get_text(" ", strip=True)) if a_tit else ""
+            if not tit:
+                continue
+            a_more = li.select_one("a.o-more-link") or a_tit
+            det_url = resolve_url(base_url, a_more.get("href")) if a_more else base_url
+            m_id = re.search(r"detail_to_show=(\d+)", str(a_tit.get("href") if a_tit else det_url))
+            daad_id = m_id.group(1) if m_id else tit
+            if daad_id in seen_ids:
+                continue
+            seen_ids.add(daad_id)
+            teaser_el = li.select_one("p.u-size-teaser")
+            teaser = normalize_ws(teaser_el.get_text(" ", strip=True)) if teaser_el else ""
+            prazo_txt = ""
+            dl_block = li.select_one("dl.c-scholarship-list__info")
+            if dl_block:
+                dts = dl_block.select("dt")
+                dds = dl_block.select("dd")
+                for dt_el, dd_el in zip(dts, dds):
+                    if re.search(r"prazo|deadline", dt_el.get_text(" ", strip=True), re.IGNORECASE):
+                        prazo_txt = dd_el.get_text(" ", strip=True)
+            dl = extract_submission_deadline_strict(f"Prazo de inscrição: {prazo_txt}") if prazo_txt else None
+            val_num = None
+            if len(records) < max_records and "daad-brasil.org" in det_url:
+                det = safe_request_page(det_url, timeout=15.0, use_browser_fallback=False)
+                if det.get("ok"):
+                    det_txt = extract_structured_page_text(det["html"])
+                    if dl is None:
+                        dl = extract_submission_deadline_strict(det_txt)
+                    val_num = parse_money_text(det_txt)
+            records.append(make_base_record(
+                id_registro=make_id("daad", tit, daad_id),
+                entidade="DAAD",
+                pais_origem="Alemanha",
+                titulo=tit,
+                descricao_resumida=teaser or tit,
+                descricao_completa=teaser or tit,
+                tipo_oportunidade="Bolsas",
+                instituicao_financiadora="DAAD",
+                valor_financiado=val_num,
+                moeda="EUR",
+                data_limite=dl.isoformat() if dl else None,
+                status_oportunidade="aberto" if (dl and dl >= status_today()) else ("aberto" if re.search(r"continu|any time", prazo_txt, re.IGNORECASE) else "desconhecido"),
+                fluxo_continuo=1 if re.search(r"continu|any time", prazo_txt, re.IGNORECASE) else 0,
+                link_origem=base_url,
+                link_detalhe=det_url,
+                idioma="pt",
+                localidade="Alemanha",
+                fonte_oficial="daad",
+            ))
+            if len(records) >= max_records:
+                break
+        if len(records) >= max_records:
+            break
+    return {"records": records, "paginas": pg_count, "state": "sucesso" if records else "vazio_confirmado"}
+
+
+def collect_humboldt(source_row: dict[str, Any], max_pages: int = 5, max_records: int = 30) -> dict[str, Any]:
+    base_url = "https://www.humboldt-foundation.de/en/apply/sponsorship-programmes/programmes-a-to-z"
+    seen_titles: set[str] = set()
+    records: list[dict[str, Any]] = []
+
+    for f_param in ("schollarships", "award"):
+        url = f"{base_url}?tx_rsmavhcontent_programmes[controller]=Programmes&tx_rsmavhcontent_programmes[filterBy]={f_param}"
+        res = safe_request_page(url, timeout=20.0, use_browser_fallback=False)
+        if not res.get("ok"):
+            continue
+        soup = BeautifulSoup(res["html"], "lxml")
+        for art in soup.select("article.teaser"):
+            tit_el = art.select_one(".teaser__headline, h3")
+            tit = normalize_ws(tit_el.get_text(" ", strip=True)) if tit_el else ""
+            if not tit or tit in seen_titles:
+                continue
+            seen_titles.add(tit)
+            a_el = art.select_one("a[href]")
+            det_url = resolve_url(base_url, a_el.get("href")) if a_el else base_url
+            meta_txt = normalize_ws(art.select_one(".teaser__text").get_text(" ", strip=True)) if art.select_one(".teaser__text") else ""
+            dl = None
+            is_fc = False
+            desc = meta_txt or tit
+            det = safe_request_page(det_url, timeout=20.0, use_browser_fallback=False)
+            if det.get("ok"):
+                struct_txt = extract_structured_page_text(det["html"])
+                dl = extract_submission_deadline_strict(struct_txt)
+                is_fc = bool(re.search(r"at any time|continuous|rolling basis|no closing date", struct_txt, re.IGNORECASE)) and dl is None
+                desc = extract_page_summary(det["html"], max_chars=700) or meta_txt or tit
+            records.append(make_base_record(
+                id_registro=make_id("humboldt", tit, det_url),
+                entidade="Alexander von Humboldt Foundation",
+                pais_origem="Alemanha",
+                titulo=tit,
+                descricao_resumida=desc,
+                tipo_oportunidade="Prêmio" if f_param == "award" else "Bolsas",
+                instituicao_financiadora="Alexander von Humboldt Foundation",
+                moeda="EUR",
+                data_limite=dl.isoformat() if dl else None,
+                fluxo_continuo=1 if is_fc else 0,
+                status_oportunidade="aberto" if (is_fc or (dl and dl >= status_today())) else "aberto",
+                link_origem=base_url,
+                link_detalhe=det_url,
+                idioma="en",
+                localidade="Alemanha",
+                fonte_oficial="humboldt",
+            ))
+            if len(records) >= max_records:
+                break
+    return {"records": records, "paginas": 2, "state": "sucesso" if records else "vazio_confirmado"}
+
+
+def collect_world_bank(source_row: dict[str, Any], max_pages: int = 5, max_records: int = 40) -> dict[str, Any]:
+    records: list[dict[str, Any]] = []
+    offset = 0
+    pg_count = 0
+    for _ in range(max_pages):
+        api_url = (
+            "https://search.worldbank.org/api/v2/procnotices?format=json"
+            "&fl=id,submission_deadline_date,bid_description,project_ctry_name,project_name,notice_type,notice_status,notice_lang_name,submission_date,noticedate"
+            f"&os={offset}&rows=50&apilang=en&project_ctry_name_exact=Brazil"
+        )
+        try:
+            with httpx.Client(timeout=25.0) as client:
+                r = client.get(api_url, headers=build_scrape_headers(accept="application/json"))
+            if r.status_code != 200 or not r.content:
+                break
+            body = r.json()
+        except Exception:
+            break
+        notices = body.get("procnotices") or []
+        if not notices:
+            break
+        pg_count += 1
+        for item in notices:
+            nid = str(item.get("id") or "")
+            tit = normalize_ws(item.get("bid_description") or item.get("project_name") or nid)
+            if not tit:
+                continue
+            dl = parse_date_safe(str(item.get("submission_deadline_date") or "").split("T")[0])
+            pub = parse_date_safe(str(item.get("noticedate") or "").split("T")[0])
+            st_raw = str(item.get("notice_status") or "").lower()
+            st = "encerrado" if "closed" in st_raw or "cancel" in st_raw else "aberto"
+            records.append(make_base_record(
+                id_registro=make_id("wb", "World Bank", nid, tit),
+                entidade="World Bank",
+                pais_origem="Brasil",
+                titulo=tit,
+                subtitulo=normalize_ws(item.get("project_name") or "") or None,
+                descricao_resumida=f"{tit} - {item.get('project_name') or ''}".strip(" -"),
+                tipo_oportunidade="Licitação",
+                instituicao_financiadora="World Bank",
+                moeda="USD",
+                data_publicacao=pub.isoformat() if pub else None,
+                data_limite=dl.isoformat() if dl else None,
+                status_oportunidade=st,
+                status_oficial=st,
+                link_origem="https://projects.worldbank.org/pt/projects-operations/opportunities?project_ctry_name_exact=Brazil",
+                link_detalhe=f"https://projects.worldbank.org/pt/projects-operations/procurement-detail/{nid}" if nid else None,
+                idioma=str(item.get("notice_lang_name") or "pt")[:2].lower(),
+                localidade="Brazil",
+                fonte_oficial="world_bank",
+            ))
+            if len(records) >= max_records:
+                break
+        total = int(body.get("total") or 0)
+        offset += 50
+        if len(records) >= max_records or offset >= total:
+            break
+
+    if not records:
+        pw = fetch_playwright_page("https://projects.worldbank.org/pt/projects-operations/opportunities?project_ctry_name_exact=Brazil")
+        if pw.get("ok"):
+            soup = BeautifulSoup(pw["html"], "lxml")
+            for a in soup.select("a[href*='procurement-detail']")[:max_records]:
+                tit = normalize_ws(a.get_text(" ", strip=True))
+                href = resolve_url("https://projects.worldbank.org/", a.get("href"))
+                if tit and href:
+                    records.append(make_base_record(
+                        id_registro=make_id("wb", href, tit),
+                        entidade="World Bank",
+                        pais_origem="Brasil",
+                        titulo=tit,
+                        tipo_oportunidade="Licitação",
+                        instituicao_financiadora="World Bank",
+                        status_oportunidade="aberto",
+                        link_origem="https://projects.worldbank.org/pt/projects-operations/opportunities?project_ctry_name_exact=Brazil",
+                        link_detalhe=href,
+                        idioma="pt",
+                        localidade="Brazil",
+                        fonte_oficial="world_bank",
+                    ))
+    return {"records": records, "paginas": pg_count or 1, "state": "sucesso" if records else "vazio_confirmado"}

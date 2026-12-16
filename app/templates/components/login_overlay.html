@@ -1,0 +1,141 @@
+<div id="auth_overlay_root" class="auth-overlay-backdrop">
+  <video id="auth_bg_video" class="auth-bg-video" autoplay loop muted playsinline preload="auto" poster="/static/login_bg.jpg">
+    <source src="/static/login_bg.mp4" type="video/mp4" />
+  </video>
+  <div class="auth-corner-text">
+    <div>SENAI CIMATEC</div>
+    <div>Superintendência de Planejamento e Novos Negócios</div>
+    <div>NEI - Núcleo de Economia Industrial</div>
+    <div>RADAR DA INOVAÇÃO</div>
+  </div>
+  <div class="auth-footer-logos">
+    <img src="{{ cimatec_logo_src }}" alt="SENAI CIMATEC" />
+  </div>
+  <div class="auth-card">
+    <div class="auth-header">
+      <img src="{{ radar_logo_src }}" class="auth-logo-img auth-logo-radar" alt="RADAR DA INOVAÇÃO" />
+    </div>
+
+    {% if not supabase_configured %}
+    <div class="auth-alert auth-alert-warning">
+      <i class="fa fa-exclamation-triangle" style="margin-top:2px;"></i>
+      <div>
+        <strong>Configuração do Supabase pendente:</strong><br/>
+        Defina <code>SUPABASE_URL</code> e <code>SUPABASE_ANON_KEY</code> no arquivo <code>.env</code>.
+      </div>
+    </div>
+    {% endif %}
+
+    <script>
+      (function() {
+        try {
+          var h = window.location.hash || '';
+          var s = window.location.search || '';
+          var hasRecoveryUrl = (h.indexOf('type=recovery') !== -1) || (s.indexOf('type=recovery') !== -1) || (h.indexOf('token_hash=') !== -1) || (s.indexOf('token_hash=') !== -1);
+          var hasSavedSession = false;
+          try {
+            var saved = localStorage.getItem('quiin_auth_session');
+            if (saved) {
+              var parsed = JSON.parse(saved);
+              hasSavedSession = !!(parsed && (parsed.access_token || parsed.refresh_token || parsed.user));
+            }
+          } catch(e) {}
+          if (hasRecoveryUrl) {
+            var st = document.createElement('style');
+            st.id = 'quiin_recovery_instant_css';
+            st.textContent = '#auth_form_login, .auth-tabs-nav, #auth_form_signup, #auth_form_forgot, #auth_restoring_state { display: none !important; } #auth_recovery_loading_state { display: block !important; }';
+            document.head.appendChild(st);
+          } else if (hasSavedSession) {
+            var st2 = document.createElement('style');
+            st2.id = 'quiin_restore_instant_css';
+            st2.textContent = '#auth_form_login, .auth-tabs-nav, #auth_form_signup, #auth_form_forgot, #auth_form_reset_password, #auth_recovery_loading_state { display: none !important; } #auth_restoring_state { display: block !important; }';
+            document.head.appendChild(st2);
+          }
+        } catch(e) {}
+      })();
+    </script>
+
+    <div class="auth-tabs-nav">
+      <button id="auth_tab_login" type="button" class="auth-tab-btn active" data-mode="login" onclick="window.switchAuthTab && window.switchAuthTab('login')">
+        <i class="fa fa-right-to-bracket"></i><span>Entrar</span>
+      </button>
+      <button id="auth_tab_signup" type="button" class="auth-tab-btn" data-mode="signup" onclick="window.switchAuthTab && window.switchAuthTab('signup')">
+        <i class="fa fa-user-plus"></i><span>Criar Conta</span>
+      </button>
+    </div>
+
+    <div id="auth_recovery_loading_state" style="display:none;text-align:center;padding:2.5rem 1rem;">
+      <i class="fa fa-circle-notch fa-spin" style="font-size:2.2rem;color:#004691;margin-bottom:1.25rem;"></i>
+      <h4 style="color:#0f172a;font-size:1.2rem;font-weight:700;margin-bottom:0.5rem;">Aguarde...</h4>
+      <p style="color:#64748b;font-size:0.9rem;margin:0 0 1.25rem 0;">Carregando a tela de alteração de senha.</p>
+      <button id="btn_unlock_login_from_wait" type="button" class="btn btn-sm btn-link text-muted" onclick="window.forceUnlockLogin && window.forceUnlockLogin();">
+        <i class="fa fa-arrow-left" style="margin-right:5px;"></i><span>Demorando? Ir para o Login</span>
+      </button>
+    </div>
+
+    <div id="auth_restoring_state" style="display:none;text-align:center;padding:2rem 1rem;">
+      <i class="fa fa-circle-notch fa-spin" style="font-size:2.2rem;color:#004691;margin-bottom:1rem;"></i>
+      <h4 style="color:#0f172a;font-size:1.15rem;font-weight:700;margin-bottom:0.5rem;">Restaurando sua sessão...</h4>
+      <p style="color:#64748b;font-size:0.85rem;margin:0 0 1rem 0;">Validando credenciais salvas no navegador.</p>
+      <button id="btn_cancel_restore" type="button" class="btn btn-sm btn-outline-secondary" onclick="window.cancelRestoreSession && window.cancelRestoreSession()">
+        <i class="fa fa-arrow-left" style="margin-right:6px;"></i><span>Entrar com outra conta</span>
+      </button>
+    </div>
+
+    <!-- Formulário Login -->
+    <div id="auth_form_login" style="display:block;">
+      <div class="auth-form-group">
+        <label class="auth-form-label">E-mail institucional:</label>
+        <div class="auth-input-wrapper">
+          <i class="fa fa-envelope auth-input-icon"></i>
+          <input id="login_email" type="email" class="auth-input" placeholder="seu.email@fieb.org.br" autocomplete="username" onkeydown="if(event.key==='Enter'){event.preventDefault();window.submitLoginForm&&window.submitLoginForm();}" />
+        </div>
+      </div>
+      <div class="auth-form-group">
+        <label class="auth-form-label">Senha:</label>
+        <div class="auth-input-wrapper">
+          <i class="fa fa-lock auth-input-icon"></i>
+          <input id="login_password" type="password" class="auth-input" placeholder="••••••••" autocomplete="current-password" style="padding-right:2.5rem;" onkeydown="if(event.key==='Enter'){event.preventDefault();window.submitLoginForm&&window.submitLoginForm();}" />
+          <button type="button" class="btn-toggle-pwd" data-target="login_password" style="position:absolute;right:0.75rem;background:none;border:none;color:#94a3b8;cursor:pointer;padding:4px;"><i class="fa fa-eye"></i></button>
+        </div>
+      </div>
+      <div style="display:flex;justify-content:flex-end;margin-top:-0.4rem;margin-bottom:1.15rem;">
+        <a id="link_forgot_password" href="#" class="auth-link-forgot" onclick="window.switchAuthTab&&window.switchAuthTab('forgot');return false;"><i class="fa fa-key" style="margin-right:4px;font-size:0.75rem;"></i>Esqueci a senha</a>
+      </div>
+      <div id="auth_login_error_box" class="auth-alert auth-alert-danger" style="display:none;margin-bottom:1rem;"><i class="fa fa-circle-exclamation"></i><div id="auth_login_error_text"></div></div>
+      <div id="auth_login_success_box" class="auth-alert auth-alert-success" style="display:none;margin-bottom:1rem;"><i class="fa fa-circle-check"></i><div id="auth_login_success_text"></div></div>
+      <button id="btn_login_submit" type="button" class="auth-btn-primary" onclick="window.submitLoginForm&&window.submitLoginForm()"><i class="fa fa-right-to-bracket" style="margin-right:8px;"></i><span>Entrar na Plataforma</span></button>
+      <div style="text-align:center;margin-top:1rem;font-size:0.8rem;color:#64748b;">Ainda não tem uma conta? <a href="#" style="color:#004691;font-weight:600;text-decoration:none;" onclick="window.switchAuthTab&&window.switchAuthTab('signup');return false;">Cadastre-se aqui</a></div>
+    </div>
+
+    <!-- Formulário Cadastro -->
+    <div id="auth_form_signup" style="display:none;">
+      <div class="auth-form-group"><label class="auth-form-label">E-mail institucional:</label><div class="auth-input-wrapper"><i class="fa fa-envelope auth-input-icon"></i><input id="signup_email" type="email" class="auth-input" placeholder="seu.email@fieb.org.br" autocomplete="email" /></div></div>
+      <div class="auth-form-group"><label class="auth-form-label">Criar senha (mínimo 6 caracteres):</label><div class="auth-input-wrapper"><i class="fa fa-lock auth-input-icon"></i><input id="signup_password" type="password" class="auth-input" placeholder="••••••••" autocomplete="new-password" style="padding-right:2.5rem;" /><button type="button" class="btn-toggle-pwd" data-target="signup_password" style="position:absolute;right:0.75rem;background:none;border:none;color:#94a3b8;cursor:pointer;padding:4px;"><i class="fa fa-eye"></i></button></div></div>
+      <div class="auth-form-group"><label class="auth-form-label">Confirmar senha:</label><div class="auth-input-wrapper"><i class="fa fa-check-double auth-input-icon"></i><input id="signup_password_confirm" type="password" class="auth-input" placeholder="••••••••" autocomplete="new-password" style="padding-right:2.5rem;" /><button type="button" class="btn-toggle-pwd" data-target="signup_password_confirm" style="position:absolute;right:0.75rem;background:none;border:none;color:#94a3b8;cursor:pointer;padding:4px;"><i class="fa fa-eye"></i></button></div></div>
+      <div id="auth_signup_error_box" class="auth-alert auth-alert-danger" style="display:none;margin-bottom:1rem;"><i class="fa fa-circle-exclamation"></i><div id="auth_signup_error_text"></div></div>
+      <div id="auth_signup_success_box" class="auth-alert auth-alert-success" style="display:none;margin-bottom:1rem;"><i class="fa fa-circle-check"></i><div id="auth_signup_success_text"></div></div>
+      <button id="btn_signup_submit" type="button" class="auth-btn-primary" style="background:#0284c7;" onclick="window.submitSignupForm&&window.submitSignupForm()"><i class="fa fa-user-check" style="margin-right:8px;"></i><span>Cadastrar e Criar Conta</span></button>
+      <div style="text-align:center;margin-top:1rem;font-size:0.8rem;color:#64748b;">Já possui uma conta? <a href="#" style="color:#004691;font-weight:600;text-decoration:none;" onclick="window.switchAuthTab&&window.switchAuthTab('login');return false;">Faça login aqui</a></div>
+    </div>
+
+    <!-- Formulário Recuperar Senha -->
+    <div id="auth_form_forgot" style="display:none;">
+      <div style="text-align:center;margin-bottom:1.35rem;"><h3 style="font-size:1.25rem;font-weight:800;color:#0f172a;margin:0 0 0.35rem 0;">Recuperar Senha</h3><p style="font-size:0.85rem;color:#64748b;margin:0;">Digite seu e-mail institucional cadastrado.</p></div>
+      <div class="auth-form-group"><label class="auth-form-label">E-mail institucional:</label><div class="auth-input-wrapper"><i class="fa fa-envelope auth-input-icon"></i><input id="recovery_email" type="email" class="auth-input" placeholder="seu.email@fieb.org.br" autocomplete="email" /></div></div>
+      <div id="auth_recovery_error_box" class="auth-alert auth-alert-danger" style="display:none;margin-bottom:1rem;"><i class="fa fa-circle-exclamation"></i><div id="auth_recovery_error_text"></div></div>
+      <div id="auth_recovery_success_box" class="auth-alert auth-alert-success" style="display:none;margin-bottom:1rem;"><i class="fa fa-circle-check"></i><div id="auth_recovery_success_text"></div></div>
+      <button id="btn_recovery_submit" type="button" class="auth-btn-primary" onclick="window.submitRecoveryForm&&window.submitRecoveryForm()"><i class="fa fa-paper-plane" style="margin-right:8px;"></i><span>Enviar Link de Recuperação</span></button>
+      <div style="text-align:center;margin-top:1.25rem;font-size:0.825rem;"><a id="link_back_to_login" href="#" class="auth-link-back" onclick="window.switchAuthTab&&window.switchAuthTab('login');return false;"><i class="fa fa-arrow-left"></i><span>Voltar para o Login</span></a></div>
+    </div>
+
+    <!-- Formulário Redefinir Senha -->
+    <div id="auth_form_reset_password" style="display:none;">
+      <div style="text-align:center;margin-bottom:1.35rem;"><h3 style="font-size:1.25rem;font-weight:800;color:#0f172a;margin:0 0 0.35rem 0;">Criar Nova Senha</h3></div>
+      <div class="auth-form-group"><label class="auth-form-label">Senha:</label><div class="auth-input-wrapper"><i class="fa fa-lock auth-input-icon"></i><input id="reset_password_new" type="password" class="auth-input" placeholder="••••••••" autocomplete="new-password" /></div></div>
+      <div class="auth-form-group"><label class="auth-form-label">Confirme a senha:</label><div class="auth-input-wrapper"><i class="fa fa-check-double auth-input-icon"></i><input id="reset_password_confirm" type="password" class="auth-input" placeholder="••••••••" autocomplete="new-password" /></div></div>
+      <div id="auth_reset_error_box" class="auth-alert auth-alert-danger" style="display:none;margin-bottom:1rem;"><i class="fa fa-circle-exclamation"></i><div id="auth_reset_error_text"></div></div>
+      <button id="btn_reset_password_submit" type="button" class="auth-btn-primary" onclick="window.submitResetPasswordForm&&window.submitResetPasswordForm()"><i class="fa fa-check" style="margin-right:8px;"></i><span>Confirmar Nova Senha</span></button>
+    </div>
+  </div>
+</div>

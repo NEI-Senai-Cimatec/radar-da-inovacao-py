@@ -1,0 +1,13 @@
+services:
+  radar-py:
+    build: .
+    container_name: radar-da-inovacao-py
+    ports:
+      - "8765:8000"
+    env_file:
+      - .env
+    volumes:
+      - ./funding_intelligence.sqlite:/app/funding_intelligence.sqlite
+      - ./logs:/app/logs
+      - ./data_exports:/app/data_exports
+    restart: unless-stopped

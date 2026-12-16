@@ -1,0 +1,353 @@
+"""Coletores regionais, estaduais e fundações BR: BNB FUNDECI, Hubine BNB, FUNCAP, CODEVASF, SUDENE, PNCP, SEBRAE, FAPESP, FAPERJ."""
+from __future__ import annotations
+
+import re
+from typing import Any
+
+import httpx
+from bs4 import BeautifulSoup
+
+from app.collectors.transport import (
+    build_scrape_headers,
+    extract_candidate_links,
+    extract_pdf_links,
+    extract_structured_page_text,
+    extract_text_from_pdf_url,
+    make_base_record,
+    make_id,
+    parse_money_text,
+    resolve_url,
+    safe_request_page,
+)
+from app.domain.schedule import extract_labeled_events, extract_submission_deadline_strict, resolve_schedule
+from app.domain.status import parse_date_safe, status_today
+from app.domain.text_search import normalize_ws
+from app.domain.validation import extract_call_id
+
+
+def collect_bnb_fundeci(source_row: dict[str, Any], max_pages: int = 3, max_records: int = 15) -> dict[str, Any]:
+    url = "https://www.bnb.gov.br/fundeci/editais"
+    res = safe_request_page(url, use_browser_fallback=True)
+    if not res.get("ok"):
+        return {"records": [], "paginas": 0, "state": "erro_rede"}
+
+    soup = BeautifulSoup(res["html"], "lxml")
+    records: list[dict[str, Any]] = []
+    for li in soup.select("li.list-group-item"):
+        a = li.select_one("a[href]")
+        if not a:
+            continue
+        tit = normalize_ws(a.get_text(" ", strip=True))
+        href = resolve_url(url, a.get("href"))
+        if not re.search(r"edital|chamada", tit, re.IGNORECASE):
+            continue
+        lbl = normalize_ws(li.select_one("span.label-item").get_text(" ", strip=True)) if li.select_one("span.label-item") else ""
+        st_of = "encerrado" if re.search(r"encerrad|conclu[ií]d", lbl, re.IGNORECASE) else "aberto"
+        dl = None
+        val = None
+        pdf_u = None
+        if len(records) < 6:
+            det = safe_request_page(href, use_browser_fallback=True)
+            if det.get("ok"):
+                txt = extract_structured_page_text(det["html"])
+                dl = extract_submission_deadline_strict(txt)
+                val = parse_money_text(txt)
+                pdfs = extract_pdf_links(det["html"], href)
+                pdf_u = pdfs[0] if pdfs else None
+        records.append(make_base_record(
+            id_registro=make_id("bnb_fundeci", href, tit),
+            entidade="BNB",
+            pais_origem="Brasil",
+            titulo=tit,
+            descricao_resumida=tit,
+            instituicao_financiadora="Banco do Nordeste - FUNDECI",
+            valor_financiado=val,
+            data_limite=dl.isoformat() if dl else None,
+            status_oportunidade=st_of,
+            status_oficial=st_of,
+            link_origem=url,
+            link_detalhe=href,
+            link_documento_pdf=pdf_u,
+            idioma="pt",
+            localidade="Nordeste",
+            fonte_oficial="bnb_fundeci",
+        ))
+        if len(records) >= max_records:
+            break
+    return {"records": records, "paginas": 1, "state": "sucesso" if records else "vazio_confirmado"}
+
+
+def collect_bnb_hubine(source_row: dict[str, Any], max_pages: int = 3, max_records: int = 10) -> dict[str, Any]:
+    url = "https://www.bnb.gov.br/hub-de-inovacao"
+    res = safe_request_page(url, use_browser_fallback=True)
+    if not res.get("ok"):
+        return {"records": [], "paginas": 0, "state": "erro_rede"}
+
+    records: list[dict[str, Any]] = []
+    for lk in extract_candidate_links(res["html"], url):
+        if (lk["href"].lower().endswith(".pdf") or re.search(r"edital|chamada|regulamento|sele[cç][aã]o|inscri", lk["text"], re.IGNORECASE)) and "coworking" not in lk["href"].lower():
+            records.append(make_base_record(
+                id_registro=make_id("bnb_hubine", lk["href"], lk["text"]),
+                entidade="BNB",
+                pais_origem="Brasil",
+                titulo=lk["text"] or "Chamada Hubine BNB",
+                descricao_resumida=lk["text"] or "Chamada Hubine BNB",
+                instituicao_financiadora="Banco do Nordeste - Hubine",
+                link_origem=url,
+                link_detalhe=lk["href"],
+                link_documento_pdf=lk["href"] if lk["href"].lower().endswith(".pdf") else None,
+                idioma="pt",
+                localidade="Nordeste",
+                fonte_oficial="bnb_hubine",
+            ))
+            if len(records) >= max_records:
+                break
+    return {"records": records, "paginas": 1, "state": "sucesso" if records else "vazio_confirmado"}
+
+
+def collect_funcap(source_row: dict[str, Any], max_pages: int = 3, max_records: int = 20) -> dict[str, Any]:
+    url = "https://montenegro.funcap.ce.gov.br/sugba/editais-site-wordpress"
+    res = safe_request_page(url, use_browser_fallback=True)
+    if not res.get("ok"):
+        return {"records": [], "paginas": 0, "state": "erro_rede"}
+
+    soup = BeautifulSoup(res["html"], "lxml")
+    blocks = sorted(
+        soup.select("div.bloco-ano-edital"),
+        key=lambda b: str(b.get("id") or ""),
+        reverse=True,
+    )
+    records: list[dict[str, Any]] = []
+    for blk in blocks or [soup]:
+        for tr_tit in blk.select("tr.linha-titulo-edital"):
+            tit = normalize_ws(tr_tit.get_text(" ", strip=True))
+            if not tit:
+                continue
+            docs = []
+            main_pdf = None
+            sib = tr_tit.find_next_sibling("tr")
+            ord_idx = 0
+            while sib and "linha-titulo-edital" not in (sib.get("class") or []):
+                for a in sib.select("a[href]"):
+                    pu = resolve_url(url, a.get("href"))
+                    atxt = normalize_ws(a.get_text(" ", strip=True))
+                    if pu and pu.lower().endswith(".pdf") and not re.search(r"resultado|lista|homolog|recurso", atxt, re.IGNORECASE):
+                        if main_pdf is None and re.search(r"edital|chamada", atxt, re.IGNORECASE):
+                            main_pdf = pu
+                        if len(docs) < 3:
+                            ord_idx += 1
+                            ptxt = extract_text_from_pdf_url(pu, max_pages=10)
+                            if ptxt:
+                                docs.append({
+                                    "events": extract_labeled_events(ptxt),
+                                    "retificado": bool(re.search(r"adendo|errata|retifica|prorroga", atxt, re.IGNORECASE)),
+                                    "nome": atxt,
+                                    "ordem": ord_idx + (10 if re.search(r"adendo|errata|retifica|prorroga", atxt, re.IGNORECASE) else 0),
+                                })
+                sib = sib.find_next_sibling("tr")
+
+            sched = resolve_schedule(docs)
+            dl_s = str(sched.get("data_limite") or "")[:10] or None
+            records.append(make_base_record(
+                id_registro=make_id("funcap", extract_call_id(tit) or main_pdf or tit, tit),
+                entidade="FUNCAP",
+                pais_origem="Brasil",
+                titulo=tit,
+                id_chamada=extract_call_id(tit),
+                descricao_resumida=tit,
+                instituicao_financiadora="FUNCAP",
+                data_publicacao=sched["data_publicacao"].isoformat() if sched.get("data_publicacao") else None,
+                data_abertura=sched["data_abertura"].isoformat() if sched.get("data_abertura") else None,
+                data_limite=dl_s,
+                status_oportunidade="aberto" if (dl_s and dl_s >= status_today().isoformat()) else "desconhecido",
+                link_origem=url,
+                link_detalhe=main_pdf or url,
+                link_documento_pdf=main_pdf,
+                idioma="pt",
+                localidade="Ceará",
+                fonte_oficial="funcap",
+            ))
+            if len(records) >= max_records:
+                break
+        if len(records) >= max_records:
+            break
+    return {"records": records, "paginas": 1, "state": "sucesso" if records else "vazio_confirmado"}
+
+
+def collect_codevasf(source_row: dict[str, Any], max_pages: int = 3, max_records: int = 10) -> dict[str, Any]:
+    url = source_row.get("url_oportunidades") or "https://www.codevasf.gov.br/acesso-a-informacao/licitacoes-e-editais"
+    res = safe_request_page(url, use_browser_fallback=True)
+    records: list[dict[str, Any]] = []
+    if res.get("ok"):
+        for lk in extract_candidate_links(res["html"], url):
+            if re.search(r"edital|chamada|irrigacao|recursos hidricos|inovacao|agro", lk["text"], re.IGNORECASE):
+                records.append(make_base_record(
+                    id_registro=make_id("codevasf", lk["href"], lk["text"]),
+                    entidade="Codevasf",
+                    pais_origem="Brasil",
+                    titulo=lk["text"],
+                    descricao_resumida=lk["text"],
+                    instituicao_financiadora="CODEVASF",
+                    campus="Sertão",
+                    link_origem=url,
+                    link_detalhe=lk["href"],
+                    idioma="pt",
+                    localidade="Nordeste",
+                    fonte_oficial="codevasf",
+                ))
+                if len(records) >= max_records:
+                    break
+    return {"records": records, "paginas": 1, "state": "sucesso" if records else "vazio_confirmado"}
+
+
+def collect_sudene(source_row: dict[str, Any], max_pages: int = 3, max_records: int = 10) -> dict[str, Any]:
+    url = source_row.get("url_oportunidades") or "https://pncp.gov.br/app/editais?q=533014&status=todos&pagina=1&tam_pagina=100&tipos=1"
+    res = safe_request_page(url, use_browser_fallback=True)
+    records: list[dict[str, Any]] = []
+    if res.get("ok"):
+        for lk in extract_candidate_links(res["html"], url):
+            if re.search(r"edital|chamada|prdne|inovacao|semiarido|nordeste", lk["text"], re.IGNORECASE):
+                records.append(make_base_record(
+                    id_registro=make_id("sudene", lk["href"], lk["text"]),
+                    entidade="SUDENE",
+                    pais_origem="Brasil",
+                    titulo=lk["text"],
+                    descricao_resumida=lk["text"],
+                    instituicao_financiadora="SUDENE",
+                    campus="Sertão",
+                    link_origem=url,
+                    link_detalhe=lk["href"],
+                    idioma="pt",
+                    localidade="Nordeste",
+                    fonte_oficial="sudene",
+                ))
+                if len(records) >= max_records:
+                    break
+    return {"records": records, "paginas": 1, "state": "sucesso" if records else "vazio_confirmado"}
+
+
+def collect_pncp_gov(source_row: dict[str, Any], max_pages: int = 3, max_records: int = 25) -> dict[str, Any]:
+    api_url = (
+        "https://pncp.gov.br/api/consulta/v1/contratacoes/publicas"
+        f"?q=inova%C3%A7%C3%A3o+pesquisa+desenvolvimento+tecnologia+marinha+defesa+portos&pagina=1&tam_pagina={min(max_records, 50)}"
+    )
+    try:
+        with httpx.Client(timeout=20.0) as client:
+            r = client.get(api_url, headers=build_scrape_headers(accept="application/json"))
+        if r.status_code != 200 or not r.content:
+            return {"records": [], "paginas": 0, "state": "erro_rede"}
+        data = r.json().get("data") or []
+    except Exception as exc:
+        return {"records": [], "paginas": 0, "state": "erro_rede", "mensagem": str(exc)}
+
+    records: list[dict[str, Any]] = []
+    for it in data[:max_records]:
+        obj = normalize_ws(it.get("objeto") or it.get("objetoCompra") or "")
+        if not obj:
+            continue
+        org = (it.get("orgaoEntidade") or {}).get("razaoSocial") or "PNCP Gov"
+        det_u = it.get("linkSistemaOrigem") or "https://pncp.gov.br"
+        dl = parse_date_safe(str(it.get("dataEncerramentoProposta") or "").split("T")[0])
+        records.append(make_base_record(
+            id_registro=make_id("pncp_gov", it.get("numeroControlePNCP") or obj, det_u),
+            entidade=org,
+            pais_origem="Brasil",
+            titulo=obj[:280],
+            subtitulo=f"PNCP: {it.get('numeroContratacao') or ''}",
+            descricao_resumida=obj[:700],
+            tipo_oportunidade="Licitação",
+            modalidade=it.get("modalidadeNome"),
+            instituicao_financiadora=org,
+            valor_financiado=it.get("valorTotalEstimado"),
+            data_limite=dl.isoformat() if dl else None,
+            status_oportunidade="aberto" if (dl and dl >= status_today()) else "desconhecido",
+            link_origem="https://pncp.gov.br/",
+            link_detalhe=det_u,
+            idioma="pt",
+            localidade="Brasil",
+            fonte_oficial="pncp_gov",
+        ))
+    return {"records": records, "paginas": 1, "state": "sucesso" if records else "vazio_confirmado"}
+
+
+def collect_sebrae(source_row: dict[str, Any], max_pages: int = 3, max_records: int = 10) -> dict[str, Any]:
+    url = "https://sebrae.com.br/sites/PortalSebrae/canais_adicionais/conheca_editais"
+    res = safe_request_page(url, use_browser_fallback=True)
+    records: list[dict[str, Any]] = []
+    if res.get("ok"):
+        for lk in extract_candidate_links(res["html"], url):
+            if re.search(r"edital|chamada|catalisa|sebraetec|inova", lk["text"], re.IGNORECASE) and len(lk["text"]) >= 12:
+                records.append(make_base_record(
+                    id_registro=make_id("sebrae", lk["href"], lk["text"]),
+                    entidade="Sebrae e SENAI",
+                    pais_origem="Brasil",
+                    titulo=lk["text"],
+                    descricao_resumida=lk["text"],
+                    tipo_oportunidade="Subvenção econômica",
+                    instituicao_financiadora="SEBRAE",
+                    campus="Startups",
+                    status_oportunidade="aberto",
+                    fluxo_continuo=1,
+                    link_origem=url,
+                    link_detalhe=lk["href"],
+                    idioma="pt",
+                    localidade="Brasil",
+                    fonte_oficial="sebrae",
+                ))
+                if len(records) >= max_records:
+                    break
+    return {"records": records, "paginas": 1, "state": "sucesso" if records else "vazio_confirmado"}
+
+
+def collect_fapesp(source_row: dict[str, Any], max_pages: int = 3, max_records: int = 20) -> dict[str, Any]:
+    url = "https://fapesp.br/chamadas"
+    res = safe_request_page(url, use_browser_fallback=True)
+    if not res.get("ok"):
+        return {"records": [], "paginas": 0, "state": "erro_rede"}
+    records: list[dict[str, Any]] = []
+    for lk in extract_candidate_links(res["html"], url):
+        if re.search(r"fapesp\.br/\d{4,6}|pipe|pite|chamada|edital", lk["href"], re.IGNORECASE) and len(lk["text"]) >= 15:
+            records.append(make_base_record(
+                id_registro=make_id("fapesp", lk["href"], lk["text"]),
+                entidade="FAPESP",
+                pais_origem="Brasil",
+                titulo=lk["text"],
+                descricao_resumida=lk["text"],
+                instituicao_financiadora="FAPESP",
+                status_oportunidade="aberto",
+                link_origem=url,
+                link_detalhe=lk["href"],
+                idioma="pt",
+                localidade="São Paulo",
+                fonte_oficial="fapesp",
+            ))
+            if len(records) >= max_records:
+                break
+    return {"records": records, "paginas": 1, "state": "sucesso" if records else "vazio_confirmado"}
+
+
+def collect_faperj(source_row: dict[str, Any], max_pages: int = 3, max_records: int = 20) -> dict[str, Any]:
+    url = "https://www.faperj.br/?id=editais"
+    res = safe_request_page(url, use_browser_fallback=True)
+    if not res.get("ok"):
+        return {"records": [], "paginas": 0, "state": "erro_rede"}
+    records: list[dict[str, Any]] = []
+    for lk in extract_candidate_links(res["html"], url):
+        if re.search(r"edital|chamada|faperj", f"{lk['text']} {lk['href']}", re.IGNORECASE) and len(lk["text"]) >= 15:
+            records.append(make_base_record(
+                id_registro=make_id("faperj", lk["href"], lk["text"]),
+                entidade="FAPERJ",
+                pais_origem="Brasil",
+                titulo=lk["text"],
+                descricao_resumida=lk["text"],
+                instituicao_financiadora="FAPERJ",
+                status_oportunidade="aberto",
+                link_origem=url,
+                link_detalhe=lk["href"],
+                idioma="pt",
+                localidade="Rio de Janeiro",
+                fonte_oficial="faperj",
+            ))
+            if len(records) >= max_records:
+                break
+    return {"records": records, "paginas": 1, "state": "sucesso" if records else "vazio_confirmado"}

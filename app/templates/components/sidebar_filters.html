@@ -1,0 +1,57 @@
+<aside class="side">
+  <div class="sh">
+    <h4><i class="fa-solid fa-sliders"></i>Filtros</h4>
+    <button type="button" class="cl" id="colF" title="Recolher filtros">&#8249;</button>
+  </div>
+  <label for="filter_campus">Ecossistema SENAI CIMATEC</label>
+  <select id="filter_campus" class="form-select">
+    <option value="">Todas as unidades</option>
+    {% for u in eco_order %}
+    <option value="{{ u }}">{{ u }}</option>
+    {% endfor %}
+  </select>
+
+  <label for="filter_funder">Instituição financiadora</label>
+  <select id="filter_funder" class="form-select">
+    <option value="">Todas as instituições</option>
+  </select>
+
+  <label for="filter_status">Situação da oportunidade</label>
+  <select id="filter_status" class="form-select">
+    <option value="">Todas as situações</option>
+    <option value="aberto" selected>Aberto</option>
+    <option value="encerrado">Encerrado</option>
+    <option value="desconhecido">Desconhecido</option>
+  </select>
+
+  <label for="filter_type">Categoria da oportunidade</label>
+  <select id="filter_type" class="form-select">
+    <option value="">Todas as categorias</option>
+  </select>
+
+  <label for="filter_cat_pesq">
+    Categoria de pesquisa
+    <a id="v12_goto_cat_tip" href="#" class="help hs" title="Ver ou criar categorias em Administração · Categorias" data-t="Ver ou criar categorias em Administração · Categorias">i</a>
+  </label>
+  <select id="filter_cat_pesq" class="form-select">
+    <option value="">Todas</option>
+  </select>
+
+  <label>Período</label>
+  <div class="two">
+    <select id="filter_period_month" class="form-select">
+      <option value="todos">Mês</option>
+      <option value="01">Jan</option><option value="02">Fev</option><option value="03">Mar</option>
+      <option value="04">Abr</option><option value="05">Mai</option><option value="06">Jun</option>
+      <option value="07">Jul</option><option value="08">Ago</option><option value="09">Set</option>
+      <option value="10">Out</option><option value="11">Nov</option><option value="12">Dez</option>
+    </select>
+    <select id="filter_period_year" class="form-select">
+      <option value="todos">Ano</option>
+    </select>
+  </div>
+
+  <div class="btns">
+    <button id="btn_clear_filters" type="button" class="b"><i class="fa-solid fa-rotate-left"></i> Limpar filtros</button>
+  </div>
+</aside>

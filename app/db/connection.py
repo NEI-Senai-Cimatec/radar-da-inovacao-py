@@ -1,0 +1,148 @@
+"""Conexão unificada SQLite + PostgreSQL com tradução de placeholders '?' / ':name'."""
+from __future__ import annotations
+
+import sqlite3
+import threading
+from contextlib import contextmanager
+from typing import Any, Iterator
+
+from app.config import get_settings
+
+try:
+    import psycopg
+    from psycopg.rows import dict_row
+except ImportError:  # pragma: no cover
+    psycopg = None
+    dict_row = None
+
+
+def prepare_pg_sql(sql: str, params: Any = None) -> tuple[str, Any]:
+    """Converte placeholders '?' e ':nome' para '%s' / '%(nome)s' do psycopg sem afetar literais ou '::tipo'."""
+    out: list[str] = []
+    i = 0
+    n = len(sql)
+    while i < n:
+        ch = sql[i]
+        if ch == "'":
+            j = i + 1
+            while j < n:
+                if sql[j] == "'":
+                    if j + 1 < n and sql[j + 1] == "'":
+                        j += 2
+                        continue
+                    break
+                j += 1
+            end = j if j < n else n - 1
+            out.append(sql[i : end + 1])
+            i = end + 1
+            continue
+        if ch == "?":
+            out.append("%s")
+            i += 1
+            continue
+        prev_ok = i > 0 and sql[i - 1] != ":" and not (sql[i - 1].isalnum() or sql[i - 1] == "_")
+        next_ok = (i + 1 < n) and (sql[i + 1].isalpha() or sql[i + 1] == "_")
+        if ch == ":" and prev_ok and next_ok:
+            j = i + 1
+            while j < n and (sql[j].isalnum() or sql[j] == "_"):
+                j += 1
+            name = sql[i + 1 : j]
+            out.append(f"%({name})s")
+            i = j
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out), params
+
+
+class Database:
+    """Abstração thread-safe sobre SQLite local ou PostgreSQL via DATABASE_URL."""
+
+    def __init__(self, db_path: str | None = None, database_url: str | None = None) -> None:
+        settings = get_settings()
+        self.db_path = db_path or settings["db_path"]
+        self.database_url = (database_url if database_url is not None else settings["database_url"]) or ""
+        self.is_postgres = bool(self.database_url.strip())
+        self._lock = threading.RLock()
+
+    @contextmanager
+    def connect(self) -> Iterator[Any]:
+        if self.is_postgres:
+            if psycopg is None:
+                raise RuntimeError("psycopg não instalado para conexão PostgreSQL.")
+            conn = psycopg.connect(self.database_url, row_factory=dict_row, connect_timeout=15)
+            try:
+                yield conn
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+            finally:
+                conn.close()
+        else:
+            with self._lock:
+                conn = sqlite3.connect(self.db_path, timeout=30.0, check_same_thread=False)
+                conn.row_factory = sqlite3.Row
+                conn.execute("PRAGMA journal_mode=WAL")
+                conn.execute("PRAGMA busy_timeout=15000")
+                try:
+                    yield conn
+                    conn.commit()
+                except Exception:
+                    conn.rollback()
+                    raise
+                finally:
+                    conn.close()
+
+    def _run_sql(self, cur: Any, sql: str, params: Any = None) -> None:
+        if self.is_postgres:
+            pg_sql, pg_params = prepare_pg_sql(sql, params)
+            cur.execute(pg_sql, pg_params or () if not isinstance(pg_params, dict) else pg_params)
+        else:
+            if params is None:
+                cur.execute(sql)
+            else:
+                cur.execute(sql, params)
+
+    def query(self, sql: str, params: Any = None) -> list[dict[str, Any]]:
+        with self.connect() as conn:
+            cur = conn.cursor()
+            self._run_sql(cur, sql, params)
+            rows = cur.fetchall()
+            if self.is_postgres:
+                return [dict(r) for r in rows]
+            return [dict(zip([col[0] for col in cur.description], row)) if not isinstance(row, sqlite3.Row) else dict(row) for row in rows]
+
+    def execute(self, sql: str, params: Any = None) -> int:
+        with self.connect() as conn:
+            cur = conn.cursor()
+            self._run_sql(cur, sql, params)
+            return int(cur.rowcount if cur.rowcount is not None and cur.rowcount >= 0 else 0)
+
+    def executescript(self, sql_script: str) -> None:
+        with self.connect() as conn:
+            if self.is_postgres:
+                cur = conn.cursor()
+                cur.execute(sql_script)
+            else:
+                conn.executescript(sql_script)
+
+    def list_columns(self, table_name: str) -> list[str]:
+        if self.is_postgres:
+            rows = self.query(
+                "SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = ? ORDER BY ordinal_position",
+                [table_name],
+            )
+            return [r["column_name"] for r in rows]
+        rows = self.query(f"PRAGMA table_info({table_name})")
+        return [r["name"] for r in rows]
+
+
+_DEFAULT_DB: Database | None = None
+
+
+def get_db() -> Database:
+    global _DEFAULT_DB
+    if _DEFAULT_DB is None:
+        _DEFAULT_DB = Database()
+    return _DEFAULT_DB

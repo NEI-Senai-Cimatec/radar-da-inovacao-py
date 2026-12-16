@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-45 35 1445 540" width="100%" height="100%">
+  <defs>
+    <linearGradient id="radarBeam" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FF5500" stop-opacity="1" />
+      <stop offset="60%" stop-color="#FF7A00" stop-opacity="0.85" />
+      <stop offset="100%" stop-color="#FF9933" stop-opacity="0" />
+    </linearGradient>
+    <style>
+      .navy-dark { fill: #0B2A5E; }
+      .navy-stroke { stroke: #0B2A5E; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+      .blue-grid { stroke: #6D8AA8; fill: none; stroke-width: 2.2; stroke-linecap: round; }
+      .orange-fill { fill: #FF5500; }
+      .orange-stroke { stroke: #FF6600; stroke-width: 7; stroke-linecap: round; }
+      .logo-text { font-family: "Arial Black", "Impact", "Helvetica Neue", sans-serif; font-style: italic; font-weight: 900; fill: #0B2A5E; }
+    </style>
+  </defs>
+
+  <g id="Radar_Icon">
+    <path class="navy-stroke" stroke-width="26" d="M 220,60 A 245,245 0 1,0 465,305 C 465,260 453,215 432,175" />
+    <circle cx="220" cy="305" r="235" class="blue-grid" />
+    <circle cx="220" cy="305" r="188" class="blue-grid" />
+    <circle cx="220" cy="305" r="142" class="blue-grid" stroke-width="2.5" />
+    <circle cx="220" cy="305" r="95" class="blue-grid" />
+    <circle cx="220" cy="305" r="48" class="blue-grid" />
+    <line x1="220" y1="60" x2="220" y2="550" class="blue-grid" stroke-width="2.5" />
+    <line x1="20" y1="305" x2="420" y2="305" class="blue-grid" stroke-width="2.5" />
+    <line x1="75" y1="160" x2="365" y2="450" class="blue-grid" stroke-width="1.8" />
+    <line x1="75" y1="450" x2="365" y2="160" class="blue-grid" stroke-width="1.8" />
+    <path d="M 220,305 L 342,138 A 245,245 0 0,1 405,218 Z" fill="url(#radarBeam)" />
+    <circle cx="220" cy="305" r="23" class="orange-fill" stroke="#0B2A5E" stroke-width="1.5" />
+    <circle cx="125" cy="155" r="16" class="navy-dark" />
+    <circle cx="108" cy="435" r="17" class="navy-dark" />
+    <circle cx="378" cy="365" r="14" class="navy-dark" />
+  </g>
+
+  <g id="Radar_da_Inovacao_Text">
+    <text x="510" y="270" class="logo-text" font-size="142" letter-spacing="-3">Radar</text>
+    <text x="500" y="425" class="logo-text" font-size="94" letter-spacing="-2">da</text>
+    <text x="640" y="425" class="logo-text" font-size="142" letter-spacing="-3">Inovação</text>
+    <line x1="500" y1="465" x2="1350" y2="465" class="orange-stroke" />
+  </g>
+</svg>

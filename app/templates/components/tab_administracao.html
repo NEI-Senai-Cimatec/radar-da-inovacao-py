@@ -1,0 +1,182 @@
+<!-- Administração -> Buscas salvas -->
+<div class="pane" id="p-bs">
+  <div class="ctitle" style="margin-bottom:14px">
+    <div>
+      <h2><i class="fa-solid fa-bookmark"></i>Buscas salvas</h2>
+      <p>Consultas de aderência monitoradas pelo ecossistema e buscas salvas na plataforma.</p>
+    </div>
+  </div>
+  <div id="saved_searches_table" class="radar-table-wrap"></div>
+</div>
+
+<!-- Administração -> Critérios de aderência -->
+<div class="pane" id="p-crit">
+  <div class="ctitle" style="margin-bottom:12px">
+    <div>
+      <h2><i class="fa-solid fa-gauge-high"></i>Critérios de aderência</h2>
+      <p>Como a plataforma calcula os percentuais (0 a 100%) e distribui os editais pelas unidades do SENAI CIMATEC.</p>
+    </div>
+  </div>
+  <div class="crit">
+    <div style="background:#f3f4f6"><b>Baixa (&lt; 30%)</b>Sem termos de aderência suficientes para priorização imediata.</div>
+    <div style="background:#eef3fc"><b>Média (30% a 54%)</b>Aderência temática parcial ou institucional compatível.</div>
+    <div style="background:#dde7f8"><b>Alta (55% a 74%)</b>Forte alinhamento com eixos estratégicos e atuação das unidades.</div>
+    <div style="background:#0b2a5b;color:#fff"><b>Muito alta (&ge; 75%)</b>Alinhamento máximo de tema, modalidade e elegibilidade.</div>
+  </div>
+  <div id="v12_criteria_table" class="radar-table-wrap"></div>
+</div>
+
+<!-- Administração -> Categorias -->
+<div class="pane" id="p-cat">
+  <div class="ctitle" style="margin-bottom:14px">
+    <div>
+      <h2><i class="fa-solid fa-tags"></i>Categorias</h2>
+      <p>Crie novas categorias de oportunidade ou pesquisa para aparecerem imediatamente nos filtros laterais.</p>
+    </div>
+  </div>
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px">
+    <div class="panel" style="border:1px solid #e6e8ec;border-radius:10px;padding:16px">
+      <h4 style="margin:0 0 10px;color:#0b2a5b;font-weight:700">Categorias de oportunidade</h4>
+      <div class="addc">
+        <input id="v12_new_cat_op" type="text" class="form-control" placeholder="Ex.: Subvenção econômica direta" />
+        <button id="v12_btn_add_cat_op" type="button" class="b p"><i class="fa-solid fa-plus"></i> Adicionar</button>
+      </div>
+      <div id="v12_cat_op_chips_ui"></div>
+    </div>
+    <div class="panel" style="border:1px solid #e6e8ec;border-radius:10px;padding:16px">
+      <h4 style="margin:0 0 10px;color:#0b2a5b;font-weight:700">Categorias de pesquisa</h4>
+      <div class="addc">
+        <input id="v12_new_cat_pesq" type="text" class="form-control" placeholder="Ex.: Pesquisa clínica / validação" />
+        <button id="v12_btn_add_cat_pesq" type="button" class="b p"><i class="fa-solid fa-plus"></i> Adicionar</button>
+      </div>
+      <div id="v12_cat_pesq_chips_ui"></div>
+    </div>
+  </div>
+</div>
+
+<!-- Administração -> Alterar senha -->
+<div class="pane" id="p-pwd">
+  <div class="ctitle" style="margin-bottom:14px">
+    <div>
+      <h2><i class="fa-solid fa-key"></i>Alterar senha</h2>
+      <p>Atualize sua senha de acesso autenticada no Supabase.</p>
+    </div>
+  </div>
+  <div style="max-width:440px;background:#fff;border:1px solid #e6e8ec;border-radius:10px;padding:20px">
+    <label for="adm_pwd_new" class="form-label">Nova senha</label>
+    <input id="adm_pwd_new" type="password" class="form-control" placeholder="Mínimo de 6 caracteres" />
+    <div style="margin-top:12px">
+      <label for="adm_pwd_confirm" class="form-label">Confirmar nova senha</label>
+      <input id="adm_pwd_confirm" type="password" class="form-control" placeholder="Repita a nova senha" />
+    </div>
+    <div style="margin-top:14px">
+      <button id="btn_adm_change_pwd" type="button" class="b p"><i class="fa-solid fa-check"></i> Atualizar senha</button>
+    </div>
+    <div id="v12_adm_pwd_feedback" style="margin-top:10px"></div>
+  </div>
+</div>
+
+<!-- Administração -> Coleta & Fontes Monitoradas -->
+<div class="pane" id="p-col">
+  <div style="display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap;margin-bottom:14px">
+    <div>
+      <h5 style="margin:0;color:#0b2a5b;font-weight:700">Monitoramento e Coleta das Fontes Oficiais</h5>
+      <p style="margin:4px 0 0;color:#6b7280;font-size:12.5px">Dispare coletas sob demanda, acompanhe o status das fontes monitoradas e consulte os endpoints cadastrados.</p>
+    </div>
+    <button id="btn_collect_official" type="button" class="b p"><i class="fa-solid fa-arrows-rotate"></i> Atualizar Base Agora</button>
+  </div>
+  <div id="collection_status_ui" style="margin-bottom:14px"></div>
+  <h6 style="color:#0b2a5b;font-weight:700;margin-bottom:8px">Fontes Monitoradas na Plataforma</h6>
+  <div id="admin_sources_table" class="radar-table-wrap"></div>
+</div>
+
+<!-- Administração -> Logs & Auditoria -->
+<div class="pane" id="p-log">
+  <ul class="nav nav-pills mb-3" id="logs_subtabs">
+    <li class="nav-item"><button type="button" class="nav-link active" data-log-tab="col">Coletores &amp; Scraping</button></li>
+    <li class="nav-item"><button type="button" class="nav-link" data-log-tab="acc">Auditoria de Acessos</button></li>
+  </ul>
+  <div id="logs_table" class="radar-table-wrap"></div>
+  <div id="user_access_logs_table" class="radar-table-wrap" style="display:none"></div>
+</div>
+
+<!-- Administração -> Painel do Desenvolvedor -->
+<div class="pane" id="p-dev">
+  <div style="background:linear-gradient(135deg,#004691 0%,#0f172a 100%);color:white;padding:20px;border-radius:8px;margin-bottom:15px">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap">
+      <div>
+        <h3 style="margin:0;font-weight:700;color:#ffffff"><i class="fa fa-user-shield" style="margin-right:8px"></i>Painel do Desenvolvedor</h3>
+        <p style="margin:5px 0 0;opacity:0.9;font-size:0.95rem">Área exclusiva do perfil Desenvolvedor para controlar os níveis de acesso no Supabase, auditar permissões e gerenciar editais.</p>
+      </div>
+      <span class="badge bg-warning text-dark" style="font-size:0.85rem;padding:6px 12px;font-weight:700"><i class="fa fa-lock" style="margin-right:5px"></i>Exclusivo Desenvolvedor</span>
+    </div>
+  </div>
+
+  <ul class="nav nav-pills mb-3" id="dev_subtabs">
+    <li class="nav-item"><button type="button" class="nav-link active" data-dev-tab="acessos">Controle de Acessos</button></li>
+    <li class="nav-item"><button type="button" class="nav-link" data-dev-tab="auditoria">Auditoria de Permissões</button></li>
+    <li class="nav-item"><button type="button" class="nav-link" data-dev-tab="local">Fallback Local (SQLite)</button></li>
+    <li class="nav-item"><button type="button" class="nav-link" data-dev-tab="editais">Gerenciar Editais</button></li>
+  </ul>
+
+  <div id="dev_pane_acessos" class="dev-subpane">
+    <div id="dev_summary_cards_ui" style="margin-bottom:12px"></div>
+    <div class="dev-toolbar">
+      <div class="dev-toolbar-search"><input id="dev_search_user" type="text" class="form-control" placeholder="Buscar usuário por e-mail..." /></div>
+      <div class="dev-toolbar-filter">
+        <select id="dev_filter_role" class="form-select">
+          <option value="todos">Todos os níveis</option>
+          <option value="desenvolvedor">Desenvolvedor</option>
+          <option value="diretoria">Diretoria</option>
+          <option value="superintendencia">Superintendência</option>
+          <option value="leitor">Leitor / Pesquisador</option>
+        </select>
+      </div>
+      <button id="btn_dev_refresh_users" type="button" class="btn btn-outline-primary"><i class="fa-solid fa-arrows-rotate"></i> Atualizar usuários</button>
+    </div>
+    <div id="dev_users_table_container" class="dev-table-wrapper"></div>
+  </div>
+
+  <div id="dev_pane_auditoria" class="dev-subpane" style="display:none">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:1rem;margin-bottom:0.85rem;flex-wrap:wrap">
+      <p style="color:#64748b;font-size:0.85rem;margin:0">Registro imutável no Supabase das alterações de cargo realizadas pelo Painel do Desenvolvedor.</p>
+      <button id="btn_dev_refresh_audit" type="button" class="btn btn-outline-primary btn-sm"><i class="fa-solid fa-arrows-rotate"></i> Atualizar auditoria</button>
+    </div>
+    <div id="dev_audit_logs_table" class="radar-table-wrap"></div>
+  </div>
+
+  <div id="dev_pane_local" class="dev-subpane" style="display:none">
+    <div class="row g-3">
+      <div class="col-md-4">
+        <div class="card p-3">
+          <h6 style="color:#004691;font-weight:700;margin-bottom:0.5rem"><i class="fa fa-database"></i> Atribuição Local / Emergência</h6>
+          <input id="perm_user_email" type="email" class="form-control mb-2" placeholder="exemplo@fieb.org.br" />
+          <select id="perm_user_role" class="form-select mb-2">
+            <option value="diretoria">Diretoria</option>
+            <option value="superintendencia">Superintendência</option>
+            <option value="desenvolvedor">Desenvolvedor</option>
+            <option value="leitor" selected>Leitor / Pesquisador</option>
+          </select>
+          <button id="btn_save_permission" type="button" class="btn btn-sm btn-secondary w-100"><i class="fa-solid fa-check"></i> Salvar Permissão Local</button>
+        </div>
+      </div>
+      <div class="col-md-8">
+        <div class="card p-3">
+          <h6 style="color:#004691;font-weight:700;margin-bottom:0.75rem"><i class="fa fa-list"></i> Permissões Locais Configuradas</h6>
+          <div id="user_permissions_table" class="radar-table-wrap"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="dev_pane_editais" class="dev-subpane" style="display:none">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:1rem;margin-bottom:1rem;flex-wrap:wrap;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:12px 16px">
+      <div>
+        <h6 style="margin:0;color:#0b2a5b;font-weight:700"><i class="fa-solid fa-pen-to-square"></i> Cadastro, Edição e Exclusão de Editais</h6>
+        <p style="margin:4px 0 0;color:#64748b;font-size:0.85rem">Adicione editais manualmente, edite informações cadastradas ou remova registros. Na criação/edição, a aderência aos núcleos é calculada automaticamente pelos critérios do sistema.</p>
+      </div>
+      <button id="btn_dev_open_add_edital" type="button" class="b p"><i class="fa-solid fa-plus"></i> Adicionar Edital Manual</button>
+    </div>
+    <div id="dev_editais_table" class="radar-table-wrap"></div>
+  </div>
+</div>

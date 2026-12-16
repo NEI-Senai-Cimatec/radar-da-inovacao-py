@@ -1,0 +1,345 @@
+{
+  "version": 1,
+  "locale": "pt_BR.cp1252",
+  "metadata": {
+    "appmode": "python-fastapi",
+    "entrypoint": "app:app"
+  },
+  "python": {
+    "version": "3.13.14",
+    "package_manager": {
+      "name": "pip",
+      "version": "26.3.1",
+      "package_file": "requirements.txt"
+    }
+  },
+  "files": {
+    "requirements.txt": {
+      "checksum": "5c4fb5db83bdb88cd8d199a918327e81"
+    },
+    ".env.example": {
+      "checksum": "39d75b6531ea661bd8899e2abc06eedb"
+    },
+    ".gitignore": {
+      "checksum": "17070a9d9c624589c913d0dced11d291"
+    },
+    "Dockerfile": {
+      "checksum": "647973baa96599f9582559917c713437"
+    },
+    "README.md": {
+      "checksum": "9b51263bd8e63516e4786ae446d16c3c"
+    },
+    "app/__init__.py": {
+      "checksum": "824e0712f85d2b9f2c5e51c521e4d713"
+    },
+    "app/auth/__init__.py": {
+      "checksum": "4c3e0cfdd82eeea0ecc9b9017a893631"
+    },
+    "app/auth/rbac.py": {
+      "checksum": "2ca3180aeb6b3fbb2df8d6d1631e5a62"
+    },
+    "app/auth/supabase_client.py": {
+      "checksum": "2996da70ab78cf220145098d692dc06b"
+    },
+    "app/collectors/__init__.py": {
+      "checksum": "02f99ad2c1a05bc4192e6099fd4d06bf"
+    },
+    "app/collectors/registry.py": {
+      "checksum": "8b9523d99a5fd0c4487f9d3e6ab94e9a"
+    },
+    "app/collectors/sources/__init__.py": {
+      "checksum": "7ef022f6b4cfbe235a0051e2ec39c86a"
+    },
+    "app/collectors/sources/br_cnpq_capes.py": {
+      "checksum": "ef34439fb51242573df76a416f08c84c"
+    },
+    "app/collectors/sources/br_fapesb_secti.py": {
+      "checksum": "0e888936f6d70ec2af15d3c2a4f0143f"
+    },
+    "app/collectors/sources/br_federal.py": {
+      "checksum": "61280c591057058107d039e3b5abbf40"
+    },
+    "app/collectors/sources/br_finep_bndes.py": {
+      "checksum": "940d9c2bb28508bfbd769491437c2c8d"
+    },
+    "app/collectors/sources/br_regional.py": {
+      "checksum": "2a55e1361e65ced2418af2be53984b46"
+    },
+    "app/collectors/sources/eu_portals.py": {
+      "checksum": "89920fef9f13622be2885998f8758c30"
+    },
+    "app/collectors/sources/generic.py": {
+      "checksum": "bb77770ffdaa752de48edabfbe5e4146"
+    },
+    "app/collectors/sources/intl_europe_un.py": {
+      "checksum": "e920c48be38cf451ef4ee26a2fb87163"
+    },
+    "app/collectors/sources/us_federal.py": {
+      "checksum": "99cdc0218a772fadc2a0da1b36a5992c"
+    },
+    "app/collectors/transport.py": {
+      "checksum": "fa38e233f264b02a6800d6b89818de5d"
+    },
+    "app/config.py": {
+      "checksum": "4c03cfc6eb2a2851f3b65d35eeab22db"
+    },
+    "app/db/__init__.py": {
+      "checksum": "07d1129a5eaba91c9baebbc09772224c"
+    },
+    "app/db/connection.py": {
+      "checksum": "1440ca3de36073ea3683fbff7ec241be"
+    },
+    "app/db/repository.py": {
+      "checksum": "46cabafbecaa7c913deb2366d7da6cd1"
+    },
+    "app/db/schema.py": {
+      "checksum": "4f27e4fb0c4d0ea1ef8411affe2e50c4"
+    },
+    "app/domain/__init__.py": {
+      "checksum": "d3fbd64e95acbb1935e1dcb4c65a23b3"
+    },
+    "app/domain/adherence.py": {
+      "checksum": "0b132a0a0ca9154cf4e41ceed97230e9"
+    },
+    "app/domain/sanitization.py": {
+      "checksum": "eac2f15ea96c60dbbd827c33fd9e3140"
+    },
+    "app/domain/schedule.py": {
+      "checksum": "8ecf077d053555dea74aed28fb508a67"
+    },
+    "app/domain/status.py": {
+      "checksum": "09301524e8f1163a3965f4f1b181fb6b"
+    },
+    "app/domain/text_search.py": {
+      "checksum": "85759ffa40f4ee9146a7bfc1ae3c588a"
+    },
+    "app/domain/units.py": {
+      "checksum": "47883035afe8e27c5e4c8d8a899e8f75"
+    },
+    "app/domain/validation.py": {
+      "checksum": "ce3eda2c5c7efe93b9b7bffe9bfb1c8a"
+    },
+    "app/main.py": {
+      "checksum": "136f9943f916775308b7dd656504de18"
+    },
+    "app/routes/__init__.py": {
+      "checksum": "87eaef5344c9459efc87378b21f5c37a"
+    },
+    "app/routes/admin_routes.py": {
+      "checksum": "c7ab550df727e412e481c52cdf8feb29"
+    },
+    "app/routes/auth_routes.py": {
+      "checksum": "3137bd9c88818665b864f4521457fde0"
+    },
+    "app/routes/data_routes.py": {
+      "checksum": "2289967915137962bf811d0ed8e3fd63"
+    },
+    "app/routes/deps.py": {
+      "checksum": "ca94bca5e56b7f7ec3455fd36e8fe84d"
+    },
+    "app/routes/dev_routes.py": {
+      "checksum": "76ca595dae3f6a50b8a5965b991c8b5b"
+    },
+    "app/routes/pages.py": {
+      "checksum": "0b8b95c8cbd965f7aac09e2b76ebcb95"
+    },
+    "app/routes/reports_routes.py": {
+      "checksum": "d25deb4dc599b37da414b6a07746d82b"
+    },
+    "app/services/__init__.py": {
+      "checksum": "16db5fd6c4c00cd842e875c1e5479a2d"
+    },
+    "app/services/ai_client.py": {
+      "checksum": "f4c587e90ff868382e68245eee01aa9d"
+    },
+    "app/services/enrichment.py": {
+      "checksum": "694cc044c6a7243795fd63d918c5284a"
+    },
+    "app/services/exports.py": {
+      "checksum": "be7073ed6a729e806474cb44bd254a76"
+    },
+    "app/services/portfolio.py": {
+      "checksum": "7b046e17ba1ba582d928610b8e2bcb15"
+    },
+    "app/services/reports.py": {
+      "checksum": "996e0bebebdf20f681ce442574b63392"
+    },
+    "app/services/scheduler.py": {
+      "checksum": "c6c4d22abe2f53f606f8e5f3e07cbab7"
+    },
+    "app/templates/components/drawer_detail.html": {
+      "checksum": "c863b798a1ddf67e6ecacc993ee232f3"
+    },
+    "app/templates/components/footer.html": {
+      "checksum": "32bd6c27c020419b95176903ef1d9def"
+    },
+    "app/templates/components/login_overlay.html": {
+      "checksum": "c16b88f5c72d0835e9018abe4615cd68"
+    },
+    "app/templates/components/modals.html": {
+      "checksum": "dfdf1a058de5b235a9f0727b1dfad741"
+    },
+    "app/templates/components/navbar.html": {
+      "checksum": "430b70b95f97dda3b73965531427b754"
+    },
+    "app/templates/components/sidebar_filters.html": {
+      "checksum": "924e70c051b77183453f12bab01dc575"
+    },
+    "app/templates/components/tab_administracao.html": {
+      "checksum": "f21fb74e676b5f1187bbac4474f8ec55"
+    },
+    "app/templates/components/tab_financiadores.html": {
+      "checksum": "127105f7c4dff64c446ed90aa1ddec3a"
+    },
+    "app/templates/components/tab_oportunidades.html": {
+      "checksum": "a210afd76a2804feb5fedfee7e0cc94b"
+    },
+    "app/templates/components/tab_visao_geral.html": {
+      "checksum": "c4c6135c59b700cdb348870ed325a796"
+    },
+    "app/templates/index.html": {
+      "checksum": "06052f524be6fe6584c193f23c5b022e"
+    },
+    "docker-compose.yml": {
+      "checksum": "a09345b6726197fe0a354b27d8609a9e"
+    },
+    "docs/Manual do Usu\u00e1rio - Ger\u00eancia e Superintend\u00eancia.docx": {
+      "checksum": "db681b0d2c5e6d1c979ff63d501655c4"
+    },
+    "docs/Manual do Usu\u00e1rio - Leitor.docx": {
+      "checksum": "9053dc5fccd9c8f362970270c9a67730"
+    },
+    "pyproject.toml": {
+      "checksum": "2d04d502eafdc4d0ee7c5956291ec2cc"
+    },
+    "schema.sql": {
+      "checksum": "750a7a4f7601e1ccea15803cba8f94b4"
+    },
+    "sql/setup_supabase_perfis.sql": {
+      "checksum": "ed752183f5755ab854d6d065f3358d9d"
+    },
+    "static/NEI (2).png": {
+      "checksum": "2374926e8cb54409ca7dc7ad301d5109"
+    },
+    "static/NEI SEM FUNDO.png": {
+      "checksum": "9a1553ea9fcfe5163922f2f80087d4b4"
+    },
+    "static/auth.js": {
+      "checksum": "662d35d1d183b41a0aa82b904a39fd70"
+    },
+    "static/login_bg.jpg": {
+      "checksum": "33eaab96855c6374fb5ec9bcb938d4e8"
+    },
+    "static/login_bg.mp4": {
+      "checksum": "6321e131e037d42cdb3b853d03ff09f6"
+    },
+    "static/logotipo-SENAI-CIMATEC-Vjul2025 1.png": {
+      "checksum": "270b2a2cc909d974cd7e9c8a3fb39fd7"
+    },
+    "static/nei_logo_login.jpg": {
+      "checksum": "c3d0f3ec838d12fa9d6bc15ce0782981"
+    },
+    "static/radar_api_bridge.js": {
+      "checksum": "2c62c1f85274842ed1b7864e793b8bba"
+    },
+    "static/radar_inovacao_logo.jpg": {
+      "checksum": "cc3640ebfd086a74e94320f79a4b9ef1"
+    },
+    "static/radar_inovacao_logo.png": {
+      "checksum": "cc3640ebfd086a74e94320f79a4b9ef1"
+    },
+    "static/radar_inovacao_logo.svg": {
+      "checksum": "7557ddb9a26f3b42d9befb12ec7dee3a"
+    },
+    "static/radar_ui.css": {
+      "checksum": "46c7b756c3508f92f3deeb25828f53af"
+    },
+    "static/radar_ui.js": {
+      "checksum": "0d7339ee1725aed81fc32d52fde74870"
+    },
+    "static/senai_cimatec.jpg": {
+      "checksum": "5134d2e95151c3e1ca2d55024154fe5f"
+    },
+    "static/styles.css": {
+      "checksum": "d1a280ab93485204e4b45c034cfb74cd"
+    },
+    "static/unit_logos/aeroespacial.webp": {
+      "checksum": "70e0fc8cba33775e3f53989b52024d8b"
+    },
+    "static/unit_logos/cimatec.webp": {
+      "checksum": "65953215b47d14f557ddeea4278878b5"
+    },
+    "static/unit_logos/digital.webp": {
+      "checksum": "5198c5f199a14de0535852f6772e2024"
+    },
+    "static/unit_logos/mar.webp": {
+      "checksum": "b7b4ea3db50321e0e88c9f52a03fb501"
+    },
+    "static/unit_logos/park.webp": {
+      "checksum": "fea509301fef3269be639a5b26edb0e2"
+    },
+    "static/unit_logos/senai_cimatec.webp": {
+      "checksum": "65953215b47d14f557ddeea4278878b5"
+    },
+    "static/unit_logos/sertao.webp": {
+      "checksum": "819cb68df1b4e21a4c5751ba2fff0c1e"
+    },
+    "static/unit_logos/startups.webp": {
+      "checksum": "f3f6fa8335d4384ed0991f49fe088bd7"
+    },
+    "static/unit_logos/universidade.webp": {
+      "checksum": "e0fd10dab45500c980b5dd2bb546e748"
+    },
+    "templates/modelo_editais.docx": {
+      "checksum": "9fe1895341f2f61bdd9bf0ce70981734"
+    },
+    "templates/modelo_editais_bg.png": {
+      "checksum": "740d552ea81b498c49f89cd4c5c90ff3"
+    },
+    "tests/test_adherence_units.py": {
+      "checksum": "3fe0c777eae4642d9bbc0ca67d27a81d"
+    },
+    "tests/test_auth_rbac.py": {
+      "checksum": "51ee313b9798b256aca021d9b13c895c"
+    },
+    "tests/test_collectors.py": {
+      "checksum": "477721b3f730bcaecd8c6e862217f43c"
+    },
+    "tests/test_db_repository.py": {
+      "checksum": "8518d2413e718485450851b9cb126aee"
+    },
+    "tests/test_fastapi_routes.py": {
+      "checksum": "1ebbd80c8c7d17205e1842ae71f8d0ab"
+    },
+    "tests/test_reports_exports.py": {
+      "checksum": "8a56bd1d0aedcf3484e4e11c8b53174b"
+    },
+    "tests/test_status_schedule.py": {
+      "checksum": "48631a3aa6ad182831ff6ddac30c0463"
+    },
+    "tests/test_text_search.py": {
+      "checksum": "53b17534f584782161d2fd42a15bf550"
+    },
+    "tools/auto_collect.py": {
+      "checksum": "5bbaab57912d10ba995253ba22c9a05c"
+    },
+    "tools/clean_database.py": {
+      "checksum": "ceb6d4f7f791d5e9a1beaefa4a3af990"
+    },
+    "tools/pdf_extract.py": {
+      "checksum": "178368c1a47be3fb92e0b5d2348396e1"
+    },
+    "tools/sqlite_recover.py": {
+      "checksum": "47303a4035e8c7cc78d2235557914c09"
+    },
+    "tools/stealth_fetch.py": {
+      "checksum": "767e6956ddcba4d9bba1440f4403250d"
+    },
+    "tools/test_supabase_ping.py": {
+      "checksum": "27583704401aaf81121436880db19b5a"
+    },
+    "tools/update_startups_campus.py": {
+      "checksum": "624013adc10b13467827a14c0b99e826"
+    }
+  }
+}
