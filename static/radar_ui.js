@@ -381,7 +381,7 @@
       }
 
       // Drawer close
-      if (t.closest("#dx") || t.id === "shade") {
+      if (t.closest("#dx, #closeD") || t.id === "shade") {
         window.closeRadarDrawer();
         return;
       }
