@@ -17,6 +17,7 @@ from app.domain.status import (
     v12_adherence_level,
 )
 from app.domain.units import ECO_ORDER, UNIT_META, build_detail_drawer_html
+from app.services.fx import get_fx_rates
 from app.services.portfolio import (
     build_criteria_rows,
     build_financiadores_payload,
@@ -65,7 +66,10 @@ def _serialize_table_row(row: dict[str, Any], tracked_ids: set[str]) -> dict[str
         "data_limite": row.get("data_limite") or "",
         "data_limite_fmt": format_date_ddmmyyyy(row.get("data_limite")),
         "band": deadline_band(row.get("data_limite"), row.get("derived_status")),
+        "valor_brl": row.get("valor_brl"),
         "valor_display": row.get("valor_display") or "Não informado",
+        "valor_original_display": row.get("valor_original_display") or "",
+        "fx_date": row.get("fx_date") or "",
         "eco_units": row.get("eco_units") or [],
         "score_aderencia": round(float(sc)),
         "aderencia_nivel": v12_adherence_level(sc, row.get("aderencia_nivel")),
@@ -116,6 +120,7 @@ def bootstrap(user: dict[str, Any] = Depends(require_user)) -> dict[str, Any]:
         "tracked_count": len(snap["tracked_ids"]),
         "categories": snap["user_categories"],
         "criteria_rows": build_criteria_rows(),
+        "fx": get_fx_rates(),
     }
 
 

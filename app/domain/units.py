@@ -25,6 +25,7 @@ from app.domain.status import (
     v12_adherence_level,
 )
 from app.domain.text_search import normalize_text, tokenize_boolean_query
+from app.services.fx import convert_value_to_brl, get_fx_rates
 
 AGAVE_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><g fill="#2e9e44"><path d="M12 22 10.5 8 12 1.5 13.5 8z"/><path d="M12 22 7.2 9.8 4.8 3.8 9.6 9.4z"/><path d="M12 22 16.8 9.8 19.2 3.8 14.4 9.4z"/><path d="M12 22 4.6 14.2 1 10.6 6.6 12.6z"/><path d="M12 22 19.4 14.2 23 10.6 17.4 12.6z"/></g><rect x="5.5" y="21" width="13" height="2" rx="1" fill="#2e9e44"/></svg>'
 ROCKET_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 1.5c3.1 2.3 4.7 5.8 4.7 9.9V16H7.3v-4.6C7.3 7.3 8.9 3.8 12 1.5z" fill="#E8710A"/><circle cx="12" cy="9.3" r="2.1" fill="#0047B6"/><path d="M7.3 12.4 4.2 15.6V19.4l3.1-2.1zM16.7 12.4l3.1 3.2v3.8l-3.1-2.1z" fill="#0047B6"/><path d="M9.6 17h4.8l-.9 3.1L12 22.4l-1.5-2.3z" fill="#E8710A" opacity=".85"/></svg>'
@@ -311,6 +312,7 @@ def enrich_opportunities_v12(rows: list[dict[str, Any]]) -> list[dict[str, Any]]
     """Enriquece oportunidades uma única vez por leitura (status, funder, escopo, unidades, valores)."""
     if not rows:
         return []
+    fx = get_fx_rates()
     search_texts: list[str] = []
     enriched: list[dict[str, Any]] = []
 
@@ -342,9 +344,19 @@ def enrich_opportunities_v12(rows: list[dict[str, Any]]) -> list[dict[str, Any]]
             entidade=f"{r.get('entidade') or ''} {r.get('fonte_oficial') or ''}",
         )
 
-        val_num = r.get("valor") if "valor" in r else r.get("valor_financiado")
+        val_num = (
+            r.get("valor")
+            if "valor" in r and r.get("valor") is not None
+            else (r.get("valor_financiado") if r.get("valor_financiado") is not None else r.get("valor_teto_projeto"))
+        )
         r["valor_num"] = val_num
-        r["valor_display"] = format_valor_display(val_num, r.get("valor_texto"), r.get("moeda") or "BRL")
+        fx_res = convert_value_to_brl(val_num, r.get("moeda") or "BRL", r.get("valor_texto"), fx_payload=fx)
+        r["valor_brl"] = fx_res["valor_brl"]
+        r["valor_display"] = fx_res["valor_brl_display"]
+        r["valor_original_display"] = fx_res["valor_original_display"]
+        r["moeda_original"] = fx_res["moeda_original"]
+        r["fx_rate"] = fx_res["fx_rate"]
+        r["fx_date"] = fx_res["fx_date"]
 
         desc_clean = str(r.get("descricao_resumida") or r.get("descricao_completa") or "").strip()
         if desc_clean.lower() in {"", "na", "none", "resumo não disponível.", "resumo não disponível"}:
@@ -400,7 +412,7 @@ def build_svg_radar_html(open_elig_rows: list[dict[str, Any]], vf_band: str = ""
     C, R = 300, 205
     N = len(ECO_ORDER)
     SP = 360.0 / N
-    T_sec = 8
+    T_sec = 16
 
     def pt(a: float) -> tuple[float, float]:
         rad = math.radians(a)
@@ -591,6 +603,9 @@ def build_detail_drawer_html(row: dict[str, Any] | None, is_tracked: bool = Fals
     prazo_txt = "Não informado" if parse_date_safe(row.get("data_limite")) is None else format_date_ddmmyyyy(row.get("data_limite"))
     tipo_txt = str(row.get("tipo_oportunidade") or "").strip() or "Não informado"
     val_disp = str(row.get("valor_display") or "Não informado")
+    val_orig = str(row.get("valor_original_display") or "").strip()
+    fx_d = format_date_ddmmyyyy(row.get("fx_date")) if row.get("fx_date") else ""
+    val_sub = f'<div class="small text-muted">Original: {html_escape(val_orig)}' + (f" · câmbio {fx_d}" if fx_d and fx_d != "Não informado" else "") + "</div>" if val_orig else ""
 
     return (
         f'<h3>{html_escape(str(row.get("titulo") or ""))}</h3>'
@@ -600,7 +615,7 @@ def build_detail_drawer_html(row: dict[str, Any] | None, is_tracked: bool = Fals
         f'<div><div class="k">Tipo de oportunidade</div><div class="v">{html_escape(tipo_txt)}</div></div>'
         f'<div><div class="k">Abrangência</div><div class="v">{html_escape(str(row.get("abrangencia_display") or ""))}</div></div>'
         f'<div><div class="k">Prazo de inscrição</div><div class="v">{html_escape(prazo_txt)}</div></div>'
-        f'<div><div class="k">Valor</div><div class="v {"na" if val_disp == "Não informado" else ""}">{html_escape(val_disp)}</div></div>'
+        f'<div><div class="k">Valor</div><div class="v {"na" if val_disp == "Não informado" else ""}">{html_escape(val_disp)}{val_sub}</div></div>'
         f'<div><div class="k">Categoria de pesquisa</div><div class="v">{html_escape(str(row.get("categoria_pesquisa") or ""))}</div></div>'
         f'<div style="grid-column:1/3"><div class="k">Campi aderentes à chamada</div>{campi_html}</div>'
         f'{cond_html}</div>{obj_html}'

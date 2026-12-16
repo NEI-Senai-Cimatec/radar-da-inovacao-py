@@ -28,6 +28,7 @@ def prepare_export_rows(rows: list[dict[str, Any]]) -> list[dict[str, str]]:
             "Título": str(r.get("titulo") or ""),
             "Entidade": str(r.get("entidade_std") or r.get("entidade") or ""),
             "Prazo Limite": format_date_ddmmyyyy(r.get("data_limite")),
+            "Valor (R$)": str(r.get("valor_display") or "Não informado"),
             "Link Portal": str(r.get("link_origem") or ""),
             "Link Detalhes": str(r.get("link_detalhe") or ""),
             "Link PDF": str(r.get("link_documento_pdf") or ""),
@@ -38,7 +39,7 @@ def prepare_export_rows(rows: list[dict[str, Any]]) -> list[dict[str, str]]:
 def export_csv_bytes(rows: list[dict[str, Any]]) -> bytes:
     buf = io.StringIO()
     prep = prepare_export_rows(rows)
-    headers = ["Título", "Entidade", "Prazo Limite", "Link Portal", "Link Detalhes", "Link PDF"]
+    headers = ["Título", "Entidade", "Prazo Limite", "Valor (R$)", "Link Portal", "Link Detalhes", "Link PDF"]
     writer = csv.DictWriter(buf, fieldnames=headers, delimiter=";")
     writer.writeheader()
     for r in prep:
@@ -50,7 +51,7 @@ def export_xlsx_bytes(rows: list[dict[str, Any]]) -> bytes:
     import xlsxwriter
 
     prep = prepare_export_rows(rows)
-    headers = ["Título", "Entidade", "Prazo Limite", "Link Portal", "Link Detalhes", "Link PDF"]
+    headers = ["Título", "Entidade", "Prazo Limite", "Valor (R$)", "Link Portal", "Link Detalhes", "Link PDF"]
     buf = io.BytesIO()
     wb = xlsxwriter.Workbook(buf, {"in_memory": True})
     ws = wb.add_worksheet("Oportunidades")

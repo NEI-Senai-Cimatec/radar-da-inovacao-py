@@ -872,7 +872,7 @@ aside.side {
   gap: 44px;
   white-space: nowrap;
   padding-left: 24px;
-  animation: tk 280s linear infinite;
+  animation: tk 560s linear infinite;
 }
 .tick:hover .tr2 {
   animation-play-state: paused;
@@ -1034,13 +1034,13 @@ aside.side {
 }
 .sweep {
   transform-origin: 300px 300px;
-  animation: sw 8s linear infinite;
+  animation: sw 16s linear infinite;
 }
 @keyframes sw {
   to { transform: rotate(360deg); }
 }
 .bl {
-  animation: fl 8s linear infinite;
+  animation: fl 16s linear infinite;
   animation-delay: var(--d);
   opacity: .55;
   cursor: pointer;
@@ -1048,7 +1048,7 @@ aside.side {
 .bl .halo {
   transform-box: fill-box;
   transform-origin: center;
-  animation: hal 8s linear infinite;
+  animation: hal 16s linear infinite;
   animation-delay: var(--d);
   opacity: 0;
 }

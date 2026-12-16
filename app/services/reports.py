@@ -101,7 +101,13 @@ def generate_single_report_item(row: dict[str, Any], idx: int = 1) -> dict[str, 
     resumo_raw = row.get("descricao_resumida") or row.get("descricao_completa") or row.get("texto_bruto") or ""
     resumo = clean_opportunity_text(resumo_raw, max_chars=550)
 
-    orcamento = format_budget_display(row.get("valor_financiado"), str(row.get("moeda") or "BRL"), str(row.get("texto_bruto") or resumo_raw))
+    orcamento = str(row.get("valor_display") or "").strip()
+    if orcamento and orcamento != "Não informado":
+        orig_v = str(row.get("valor_original_display") or "").strip()
+        if orig_v:
+            orcamento = f"{orcamento} ({orig_v})"
+    else:
+        orcamento = format_budget_display(row.get("valor_financiado"), str(row.get("moeda") or "BRL"), str(row.get("texto_bruto") or resumo_raw))
     link_url = str(row.get("link_detalhe") or row.get("link_origem") or row.get("link_documento_pdf") or "").strip()
     if entidade:
         link_label = entidade

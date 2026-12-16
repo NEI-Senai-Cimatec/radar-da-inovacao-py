@@ -114,7 +114,7 @@
       "checksum": "85759ffa40f4ee9146a7bfc1ae3c588a"
     },
     "app/domain/units.py": {
-      "checksum": "47883035afe8e27c5e4c8d8a899e8f75"
+      "checksum": "d4d43ac9f920c58d06bedf886687261b"
     },
     "app/domain/validation.py": {
       "checksum": "ce3eda2c5c7efe93b9b7bffe9bfb1c8a"
@@ -132,7 +132,7 @@
       "checksum": "3137bd9c88818665b864f4521457fde0"
     },
     "app/routes/data_routes.py": {
-      "checksum": "2289967915137962bf811d0ed8e3fd63"
+      "checksum": "21617210da9ef43b23f3939e4de504c1"
     },
     "app/routes/deps.py": {
       "checksum": "ca94bca5e56b7f7ec3455fd36e8fe84d"
@@ -156,13 +156,16 @@
       "checksum": "694cc044c6a7243795fd63d918c5284a"
     },
     "app/services/exports.py": {
-      "checksum": "be7073ed6a729e806474cb44bd254a76"
+      "checksum": "cf77a1cf4c335d6dfd42fccb5cd37221"
+    },
+    "app/services/fx.py": {
+      "checksum": "1062d93fb4bc07e113f0a2f7cd9db74f"
     },
     "app/services/portfolio.py": {
       "checksum": "7b046e17ba1ba582d928610b8e2bcb15"
     },
     "app/services/reports.py": {
-      "checksum": "996e0bebebdf20f681ce442574b63392"
+      "checksum": "e3f2262c2027f2e04c6a4c2521041f4e"
     },
     "app/services/scheduler.py": {
       "checksum": "c6c4d22abe2f53f606f8e5f3e07cbab7"
@@ -240,7 +243,7 @@
       "checksum": "c3d0f3ec838d12fa9d6bc15ce0782981"
     },
     "static/radar_api_bridge.js": {
-      "checksum": "2c62c1f85274842ed1b7864e793b8bba"
+      "checksum": "898e0aa4ac4a41de12d47b0a7f9459c0"
     },
     "static/radar_inovacao_logo.jpg": {
       "checksum": "cc3640ebfd086a74e94320f79a4b9ef1"
@@ -252,10 +255,10 @@
       "checksum": "7557ddb9a26f3b42d9befb12ec7dee3a"
     },
     "static/radar_ui.css": {
-      "checksum": "46c7b756c3508f92f3deeb25828f53af"
+      "checksum": "9bbb4ae455c5520b34fe233c2d959f3e"
     },
     "static/radar_ui.js": {
-      "checksum": "0d7339ee1725aed81fc32d52fde74870"
+      "checksum": "a55768fa98ae3d661b5d12b3ff416548"
     },
     "static/senai_cimatec.jpg": {
       "checksum": "5134d2e95151c3e1ca2d55024154fe5f"
@@ -310,6 +313,9 @@
     },
     "tests/test_fastapi_routes.py": {
       "checksum": "1ebbd80c8c7d17205e1842ae71f8d0ab"
+    },
+    "tests/test_fx_and_sort.py": {
+      "checksum": "0dd75d5d80688401a4c72e7d446a73a8"
     },
     "tests/test_reports_exports.py": {
       "checksum": "8a56bd1d0aedcf3484e4e11c8b53174b"

@@ -17,7 +17,11 @@
     advPayload: null,
     lastRows: [],
     lastUnitRows: [],
-    devEditais: []
+    devEditais: [],
+    tableSort: {
+      results_table: { col: "", dir: "desc" },
+      v12_unit_table: { col: "", dir: "desc" }
+    }
   };
 
   function el(id) {
@@ -129,6 +133,9 @@
           ' <span class="pz">' + esc(it.prazo) + "</span></span>";
       }).join("");
       tk.innerHTML = '<div class="tick"><div class="tr2">' + itemsHtml + itemsHtml + "</div></div>";
+      if (typeof window.radarUpdateTickerDuration === "function") {
+        window.radarUpdateTickerDuration();
+      }
     }
     if (el("rin")) el("rin").innerHTML = ov.radar_svg_html || "";
     if (el("dest")) el("dest").innerHTML = ov.chamadas_html || "";
@@ -178,6 +185,47 @@
     return '<span class="lz lzx" title="Sem prazo / encerrado"></span>';
   }
 
+  function sortOppRows(rows, col, dir) {
+    if (!col) return rows.slice();
+    var mult = dir === "asc" ? 1 : -1;
+    var numOrNull = function (v) {
+      if (v == null || v === "") return null;
+      var n = Number(v);
+      return Number.isFinite(n) && n > 0 ? n : null;
+    };
+    return rows.slice().sort(function (a, b) {
+      if (col === "valor") {
+        var va = numOrNull(a.valor_brl);
+        var vb = numOrNull(b.valor_brl);
+        if (va === null && vb === null) return 0;
+        if (va === null) return 1;
+        if (vb === null) return -1;
+        return (va - vb) * mult;
+      }
+      if (col === "aderencia") {
+        return ((Number(a.score_aderencia) || 0) - (Number(b.score_aderencia) || 0)) * mult;
+      }
+      if (col === "prazo") {
+        var da = String(a.data_limite || "").trim();
+        var db = String(b.data_limite || "").trim();
+        if (!da && !db) return 0;
+        if (!da) return 1;
+        if (!db) return -1;
+        return da.localeCompare(db) * mult;
+      }
+      var getter = {
+        titulo: function (r) { return String(r.titulo || ""); },
+        entidade: function (r) { return String(r.entidade || ""); },
+        tipo: function (r) { return String(r.tipo_oportunidade || ""); },
+        campi: function (r) { return (r.eco_units || []).join(", "); },
+        situacao: function (r) { return String(r.status_label || ""); }
+      }[col];
+      var sa = getter ? getter(a) : "";
+      var sb = getter ? getter(b) : "";
+      return sa.localeCompare(sb, "pt-BR", { sensitivity: "base" }) * mult;
+    });
+  }
+
   function renderOppTable(targetId, rows, showObjeto) {
     var box = el(targetId);
     if (!box) return;
@@ -185,15 +233,29 @@
       box.innerHTML = '<div class="alert alert-light border text-muted">Nenhuma oportunidade encontrada com os filtros selecionados.</div>';
       return;
     }
+    var stSort = (STATE.tableSort && STATE.tableSort[targetId]) || { col: "", dir: "desc" };
+    var sortedRows = sortOppRows(rows, stSort.col, stSort.dir);
+    var thSort = function (col, label) {
+      var isActive = stSort.col === col;
+      var arrow = isActive ? (stSort.dir === "asc" ? " ▲" : " ▼") : " ⇅";
+      return '<th class="radar-sort-th' + (isActive ? " active" : "") + '" data-sort-table="' + esc(targetId) + '" data-sort-col="' + esc(col) +
+        '" data-show-obj="' + (showObjeto ? "1" : "0") + '" style="cursor:pointer;user-select:none;white-space:nowrap">' +
+        esc(label) + '<span class="sort-ind" style="opacity:' + (isActive ? "1" : ".45") + ';font-size:11px">' + arrow + "</span></th>";
+    };
     var thead = showObjeto
-      ? "<tr><th></th><th>Oportunidade</th><th>Financiador</th><th>Objeto</th><th>Prazo</th><th>Aderência</th><th>Situação</th><th>Ações</th></tr>"
-      : "<tr><th></th><th>Oportunidade</th><th>Financiador</th><th>Tipo</th><th>Prazo</th><th>Aderência</th><th>Situação</th><th>Ações</th></tr>";
+      ? "<tr><th></th>" + thSort("titulo", "Oportunidade") + thSort("entidade", "Financiador") + "<th>Objeto</th>" +
+        thSort("prazo", "Prazo") + thSort("valor", "Valor (R$)") + thSort("aderencia", "Aderência") + thSort("situacao", "Situação") + "<th>Ações</th></tr>"
+      : "<tr><th></th>" + thSort("titulo", "Oportunidade") + thSort("entidade", "Financiador") + thSort("tipo", "Tipo") +
+        thSort("prazo", "Prazo") + thSort("valor", "Valor (R$)") + thSort("campi", "Campi") + thSort("aderencia", "Aderência") + thSort("situacao", "Situação") + "<th>Ações</th></tr>";
 
-    var body = rows.slice(0, 250).map(function (r) {
+    var body = sortedRows.slice(0, 250).map(function (r) {
       var stCls = r.derived_status === "aberto" || r.derived_status === "encerrando" ? "ab" : (r.derived_status === "encerrado" ? "en" : "n");
       var starChar = r.is_tracked ? "★" : "☆";
       var starCls = r.is_tracked ? "star on" : "star";
       var midCol = showObjeto ? '<td class="small">' + (r.objeto_curto || "") + "</td>" : "<td>" + esc(r.tipo_oportunidade) + "</td>";
+      var origTag = r.valor_original_display ? '<div class="small text-muted">(' + esc(r.valor_original_display) + ")</div>" : "";
+      var valCol = '<td class="text-nowrap">' + (r.valor_brl ? "<b>" + esc(r.valor_display) + "</b>" : '<span class="text-muted">' + esc(r.valor_display) + "</span>") + origTag + "</td>";
+      var campiCol = showObjeto ? "" : '<td class="small">' + ((r.eco_units && r.eco_units.length) ? esc(r.eco_units.join(", ")) : '<span class="text-muted">A classificar</span>') + "</td>";
       return "<tr>" +
         '<td><button type="button" class="' + starCls + '" data-star-id="' + esc(r.id_registro) + '">' + starChar + "</button></td>" +
         '<td><a href="#" class="opp-link fw-semibold" data-open-id="' + esc(r.id_registro) + '">' + esc(r.titulo) + "</a>" +
@@ -201,6 +263,8 @@
         "<td>" + esc(r.entidade) + "</td>" +
         midCol +
         '<td class="text-nowrap">' + bandLightHtml(r.band) + " " + esc(r.data_limite_fmt) + "</td>" +
+        valCol +
+        campiCol +
         '<td><b>' + esc(r.score_aderencia) + '%</b> <span class="small text-muted">' + esc(r.aderencia_nivel) + "</span></td>" +
         '<td><span class="tg ' + stCls + '">' + esc(r.status_label) + "</span></td>" +
         '<td class="text-nowrap"><button type="button" class="b sm" data-open-id="' + esc(r.id_registro) + '">Consultar</button></td>' +
@@ -507,6 +571,9 @@
 
   // API compativel com Shiny.setInputValue / Shiny.addCustomMessageHandler usada por auth.js e radar_ui.js
   window.Shiny = {
+    shinyapp: {
+      isConnected: function () { return true; }
+    },
     addCustomMessageHandler: function (name, fn) {
       HANDLERS[name] = fn;
     },
@@ -676,6 +743,11 @@
 
   // Listeners diretos de botões, selects e modais
   document.addEventListener("DOMContentLoaded", function () {
+    if (window.jQuery) {
+      setTimeout(function () {
+        window.jQuery(document).trigger("shiny:connected").trigger("shiny:sessioninitialized");
+      }, 10);
+    }
     ["filter_campus", "filter_funder", "filter_status", "filter_type", "filter_cat_pesq", "region_filter", "filter_period_month", "filter_period_year"].forEach(function (id) {
       var node = el(id);
       if (node) node.addEventListener("change", function () {
@@ -903,6 +975,18 @@
       }
     });
     document.addEventListener("click", async function (e) {
+      var sortTh = e.target.closest(".radar-sort-th");
+      if (sortTh) {
+        var tblId = sortTh.getAttribute("data-sort-table");
+        var col = sortTh.getAttribute("data-sort-col");
+        var showObj = sortTh.getAttribute("data-show-obj") === "1";
+        var prev = STATE.tableSort[tblId] || { col: "", dir: "desc" };
+        var defaultDir = (col === "valor" || col === "aderencia") ? "desc" : "asc";
+        var nextDir = (prev.col === col) ? (prev.dir === "asc" ? "desc" : "asc") : defaultDir;
+        STATE.tableSort[tblId] = { col: col, dir: nextDir };
+        renderOppTable(tblId, tblId === "v12_unit_table" ? STATE.lastUnitRows : STATE.lastRows, showObj);
+        return;
+      }
       var delP = e.target.closest("[data-del-perm]");
       if (delP) {
         await apiFetch("/api/dev/permissions?email=" + encodeURIComponent(delP.getAttribute("data-del-perm")), { method: "DELETE" });
