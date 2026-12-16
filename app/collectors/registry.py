@@ -1,6 +1,8 @@
 """Registro central de coletores, orquestração paralela e finalização unificada."""
 from __future__ import annotations
 
+from app.services.value_extractor import extract_explicit_funding_value
+
 import json
 import os
 import time
@@ -132,6 +134,10 @@ def finalize_records(records: list[dict[str, Any]], fonte_oficial: str | None = 
     out = filter_validated(out)
     out = ensure_nucleus_levels(out)
     for r in out:
+        if not r.get("valor_financiado") and not r.get("valor_teto_projeto"):
+            val_hit = extract_explicit_funding_value(r)
+            if val_hit:
+                r["valor_financiado"], r["moeda"], _ = val_hit
         if not r.get("campus"):
             r["campus"] = derive_campus_from_levels(r)
             if not r["campus"]:

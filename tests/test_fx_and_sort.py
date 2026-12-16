@@ -1,6 +1,7 @@
 """Testes de conversão diária de moedas (EUR/USD/GBP/CAD -> BRL) e velocidades do radar/ticker."""
 from app.domain.units import build_svg_radar_html, enrich_opportunities_v12
 from app.services.fx import convert_value_to_brl, get_fx_rates
+from app.services.value_extractor import extract_explicit_funding_value
 
 
 def test_convert_value_to_brl_currencies(monkeypatch):
@@ -67,3 +68,29 @@ def test_enrich_and_radar_half_speed(monkeypatch):
     import re
     delays = [float(x) for x in re.findall(r"--d:(-?\d+\.\d+)s", svg)]
     assert delays and min(delays) < -8.0
+
+
+def test_explicit_value_extractor_rejects_false_positives():
+    assert extract_explicit_funding_value({
+        "titulo": "Chamada Finep",
+        "texto_bruto": "Orçamento disponível de R$ 120 milhões para projetos.",
+        "pais_origem": "Brasil",
+    })[:2] == (120000000.0, "BRL")
+
+    assert extract_explicit_funding_value({
+        "titulo": "Grants.gov Program",
+        "descricao_completa": "Expected project funding: $11,562,500.",
+        "pais_origem": "Estados Unidos",
+    })[:2] == (11562500.0, "USD")
+
+    # Não extrai citações legais/orçamento global de agência/faturamento empresarial
+    assert extract_explicit_funding_value({
+        "titulo": "NSF Program",
+        "texto_bruto": "The head of each agency with $3 billion or more shall submit a report.",
+        "pais_origem": "Estados Unidos",
+    }) is None
+    assert extract_explicit_funding_value({
+        "titulo": "Subvenção",
+        "texto_bruto": "Receita Operacional Bruta Média Empresa II R$ 300.000.000,00.",
+        "pais_origem": "Brasil",
+    }) is None

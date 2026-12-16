@@ -45,7 +45,7 @@
       "checksum": "02f99ad2c1a05bc4192e6099fd4d06bf"
     },
     "app/collectors/registry.py": {
-      "checksum": "8b9523d99a5fd0c4487f9d3e6ab94e9a"
+      "checksum": "1babcc69e12c925e9373b3b6587d260e"
     },
     "app/collectors/sources/__init__.py": {
       "checksum": "7ef022f6b4cfbe235a0051e2ec39c86a"
@@ -114,7 +114,7 @@
       "checksum": "85759ffa40f4ee9146a7bfc1ae3c588a"
     },
     "app/domain/units.py": {
-      "checksum": "d4d43ac9f920c58d06bedf886687261b"
+      "checksum": "f532a8379256b16ab3b407dc218106e9"
     },
     "app/domain/validation.py": {
       "checksum": "ce3eda2c5c7efe93b9b7bffe9bfb1c8a"
@@ -162,7 +162,7 @@
       "checksum": "1062d93fb4bc07e113f0a2f7cd9db74f"
     },
     "app/services/portfolio.py": {
-      "checksum": "7b046e17ba1ba582d928610b8e2bcb15"
+      "checksum": "7b4f21725680bfcd0516c21e0a43c918"
     },
     "app/services/reports.py": {
       "checksum": "e3f2262c2027f2e04c6a4c2521041f4e"
@@ -170,8 +170,11 @@
     "app/services/scheduler.py": {
       "checksum": "c6c4d22abe2f53f606f8e5f3e07cbab7"
     },
+    "app/services/value_extractor.py": {
+      "checksum": "c27aa8998147a37c763b4d9f9e006e86"
+    },
     "app/templates/components/drawer_detail.html": {
-      "checksum": "c863b798a1ddf67e6ecacc993ee232f3"
+      "checksum": "2ec120504ef765b49176a6d714f26d19"
     },
     "app/templates/components/footer.html": {
       "checksum": "32bd6c27c020419b95176903ef1d9def"
@@ -243,7 +246,7 @@
       "checksum": "c3d0f3ec838d12fa9d6bc15ce0782981"
     },
     "static/radar_api_bridge.js": {
-      "checksum": "898e0aa4ac4a41de12d47b0a7f9459c0"
+      "checksum": "72f54205358d3cfb681023b40b7dbcb9"
     },
     "static/radar_inovacao_logo.jpg": {
       "checksum": "cc3640ebfd086a74e94320f79a4b9ef1"
@@ -255,10 +258,10 @@
       "checksum": "7557ddb9a26f3b42d9befb12ec7dee3a"
     },
     "static/radar_ui.css": {
-      "checksum": "9bbb4ae455c5520b34fe233c2d959f3e"
+      "checksum": "95ec18f48b85aab2ed15739c0880072b"
     },
     "static/radar_ui.js": {
-      "checksum": "a55768fa98ae3d661b5d12b3ff416548"
+      "checksum": "7eb6bab2d57f1ee5609a5335bc4103cb"
     },
     "static/senai_cimatec.jpg": {
       "checksum": "5134d2e95151c3e1ca2d55024154fe5f"
@@ -315,7 +318,7 @@
       "checksum": "1ebbd80c8c7d17205e1842ae71f8d0ab"
     },
     "tests/test_fx_and_sort.py": {
-      "checksum": "0dd75d5d80688401a4c72e7d446a73a8"
+      "checksum": "37d01cc63a138727d94c6d52c2372998"
     },
     "tests/test_reports_exports.py": {
       "checksum": "8a56bd1d0aedcf3484e4e11c8b53174b"
