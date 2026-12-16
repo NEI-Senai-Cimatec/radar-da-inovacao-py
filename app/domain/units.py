@@ -412,7 +412,7 @@ def build_svg_radar_html(open_elig_rows: list[dict[str, Any]], vf_band: str = ""
     C, R = 300, 205
     N = len(ECO_ORDER)
     SP = 360.0 / N
-    T_sec = 16
+    T_sec = 13.33
 
     def pt(a: float) -> tuple[float, float]:
         rad = math.radians(a)

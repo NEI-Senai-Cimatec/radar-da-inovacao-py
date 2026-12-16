@@ -242,24 +242,40 @@ def filter_unit_opportunities(
 
 def build_overview_payload(snapshot: dict[str, Any], vf_band: str = "", vf_abr: str = "") -> dict[str, Any]:
     opps = snapshot["opportunities"]
+    open_opps = [r for r in opps if r.get("derived_status") in {"aberto", "encerrando"}]
     open_elig = [
-        r for r in opps
-        if r.get("derived_status") in {"aberto", "encerrando"}
-        and not r.get("tipo_contratacao_servico")
+        r for r in open_opps
+        if not r.get("tipo_contratacao_servico")
         and r.get("elegivel", True)
         and (r.get("eco_units") or [])
     ]
-    urgent_cnt = sum(1 for r in open_elig if deadline_band(r.get("data_limite"), r.get("derived_status")) == "u")
-    all_open_cnt = sum(1 for r in opps if r.get("derived_status") in {"aberto", "encerrando"})
+    urgent_cnt = sum(
+        1
+        for r in open_opps
+        if (d := deadline_days_remaining(r.get("data_limite"))) is not None and 0 <= d <= 14
+    )
+    all_open_cnt = len(open_opps)
     fin_cnt = len({str(r.get("entidade_std") or "") for r in opps if r.get("entidade_std")})
+    vals_brl = [
+        float(r["valor_brl"])
+        for r in open_opps
+        if isinstance(r.get("valor_brl"), (int, float)) and r["valor_brl"] > 0
+    ]
+    total_brl = round(sum(vals_brl), 2) if vals_brl else 0.0
+    total_brl_display = f"R$ {format_br_number(total_brl, digits=2)}" if vals_brl else "Não informado"
 
     ticker_items = []
     for r in sorted(open_elig, key=lambda x: parse_date_safe(x.get("data_limite")) or date(2099, 12, 31))[:40]:
+        tit = str(r.get("titulo") or "")
+        tit_cut = (tit[:75].rstrip() + "...") if len(tit) > 78 else tit
+        dl_s = format_date_ddmmyyyy(r.get("data_limite"))
+        dl_short = dl_s[:5] if dl_s != "Não informado" and len(dl_s) >= 5 else "a definir"
         ticker_items.append({
             "id": r.get("id_registro"),
-            "titulo": r.get("titulo"),
-            "entidade": r.get("entidade_std"),
-            "prazo": format_date_ddmmyyyy(r.get("data_limite")),
+            "titulo": tit_cut,
+            "entidade": r.get("entidade_std") or "",
+            "prazo": dl_s,
+            "prazo_short": dl_short,
         })
 
     return {
@@ -267,8 +283,11 @@ def build_overview_payload(snapshot: dict[str, Any], vf_band: str = "", vf_abr: 
             "total": len(opps),
             "abertas": all_open_cnt,
             "urgentes": urgent_cnt,
-            "fontes": len(snapshot["sources"]),
+            "fontes": len(snapshot["sources"]) or fin_cnt,
             "financiadores": fin_cnt,
+            "valor_total_brl": total_brl,
+            "valor_total_display": total_brl_display,
+            "valor_total_count": len(vals_brl),
             "last_update": snapshot["last_update_str"],
         },
         "radar_svg_html": build_svg_radar_html(open_elig, vf_band=vf_band, vf_abr=vf_abr),

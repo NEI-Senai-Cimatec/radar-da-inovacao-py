@@ -183,7 +183,7 @@
     requestAnimationFrame(function () {
       var w = tr.scrollWidth / 2;
       if (w > 0) {
-        tr.style.animationDuration = Math.max(480, w / 5).toFixed(1) + "s";
+        tr.style.animationDuration = Math.max(480, w / 25).toFixed(1) + "s";
       }
     });
   }

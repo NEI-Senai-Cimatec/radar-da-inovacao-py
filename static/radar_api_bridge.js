@@ -120,19 +120,30 @@
     var k = ov.kpis || {};
     var hk = el("v12_hero_kpis");
     if (hk) {
+      var valHtml = (k.valor_total_count || 0) > 0
+        ? '<div class="n" style="font-size:28px;line-height:40px">' + esc(k.valor_total_display || "Não informado") + "</div>"
+        : '<div class="n na">Não informado</div>';
+      var valSub = (k.valor_total_count || 0) > 0 ? "Soma dos editais com valor informado" : "Campo a coletar";
       hk.innerHTML =
-        '<div class="hkc"><div class="v">' + esc(k.abertas || 0) + '</div><div class="l">Chamadas abertas</div></div>' +
-        '<div class="hkc"><div class="v">' + esc(k.urgentes || 0) + '</div><div class="l">Encerram em &lt;15d</div></div>' +
-        '<div class="hkc"><div class="v">' + esc(k.financiadores || 0) + '</div><div class="l">Financiadores</div></div>' +
-        '<div class="hkc"><div class="v">' + esc(k.fontes || 0) + '</div><div class="l">Fontes monitoradas</div></div>';
+        '<div><div class="n">' + esc(k.abertas || 0) + '</div><div class="l">Oportunidades abertas</div><div class="s">Com prazo ativo para submissão</div></div>' +
+        '<div class="w"><div class="n">' + esc(k.urgentes || 0) + '</div><div class="l">Vencem em 14 dias</div><div class="s">Chamadas com prazo imediato</div></div>' +
+        '<div><div class="n">' + esc(k.fontes || 0) + '</div><div class="l">Agências monitoradas</div><div class="s">Fundações, governo federal e internacionais</div></div>' +
+        '<div>' + valHtml + '<div class="l">Valor disponível</div><div class="s">' + valSub + "</div></div>";
     }
     var tk = el("v12_ticker_ui");
     if (tk && ov.ticker_items) {
-      var itemsHtml = ov.ticker_items.map(function (it) {
-        return '<span class="ti" data-open-id="' + esc(it.id) + '"><b>' + esc(it.entidade) + "</b> · " + esc(it.titulo) +
-          ' <span class="pz">' + esc(it.prazo) + "</span></span>";
-      }).join("");
-      tk.innerHTML = '<div class="tick"><div class="tr2">' + itemsHtml + itemsHtml + "</div></div>";
+      var innerHtml;
+      if (!ov.ticker_items.length) {
+        innerHtml = "<span>Nenhuma chamada aberta elegível no momento</span>";
+      } else {
+        var spans = ov.ticker_items.map(function (it) {
+          var pzShort = it.prazo_short || "a definir";
+          return '<span data-open-id="' + esc(it.id) + '">' + esc(it.entidade) + " · " + esc(it.titulo) +
+            ' <em>até ' + esc(pzShort) + "</em></span>";
+        }).join("");
+        innerHtml = spans + spans;
+      }
+      tk.innerHTML = '<div class="tick"><div class="lb">ABERTAS</div><div class="vp"><div class="tr2">' + innerHtml + "</div></div></div>";
       if (typeof window.radarUpdateTickerDuration === "function") {
         window.radarUpdateTickerDuration();
       }
