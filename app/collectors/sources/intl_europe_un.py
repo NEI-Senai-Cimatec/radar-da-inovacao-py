@@ -302,3 +302,50 @@ def collect_world_bank(source_row: dict[str, Any], max_pages: int = 5, max_recor
                         fonte_oficial="world_bank",
                     ))
     return {"records": records, "paginas": pg_count or 1, "state": "sucesso" if records else "vazio_confirmado"}
+
+
+def collect_uk_pact(source_row: dict[str, Any], max_pages: int = 3, max_records: int = 20) -> dict[str, Any]:
+    url = source_row.get("url_oportunidades") or "https://www.ukpact.co.uk/apply-now"
+    res = safe_request_page(url, timeout=20.0, use_browser_fallback=True)
+    if not res.get("ok"):
+        return {"records": [], "paginas": 0, "state": "erro_rede"}
+    soup = BeautifulSoup(res["html"], "lxml")
+    records: list[dict[str, Any]] = []
+    seen_urls: set[str] = set()
+    for a in soup.select("a[href]"):
+        href = resolve_url(url, a.get("href"))
+        tit = normalize_ws(a.get_text(" ", strip=True))
+        if not href or not tit or len(tit) < 10 or href in seen_urls:
+            continue
+        if "ukpact.co.uk" not in href.lower():
+            continue
+        if re.search(r"privacy|cookie|contact|about|login|#", href, re.IGNORECASE):
+            continue
+        if not re.search(r"fund|call|proposal|grant|brazil|apply|opportunit|recovery|transition", f"{tit} {href}", re.IGNORECASE):
+            continue
+        seen_urls.add(href)
+        det = safe_request_page(href, timeout=15.0)
+        det_txt = extract_structured_page_text(det["html"])[:15000] if det.get("ok") else ""
+        dl_s = extract_submission_deadline_strict(det_txt) if det_txt else None
+        dl_iso = dl_s.isoformat() if hasattr(dl_s, "isoformat") else (str(dl_s)[:10] if dl_s else None)
+        records.append(make_base_record(
+            id_registro=make_id("uk_pact", href, tit),
+            entidade="UK PACT",
+            pais_origem="Reino Unido",
+            titulo=tit,
+            descricao_resumida=det_txt[:450] if det_txt else tit,
+            descricao_completa=det_txt[:4000] if det_txt else None,
+            texto_bruto=det_txt[:15000] if det_txt else None,
+            tipo_oportunidade="Fomento à pesquisa",
+            instituicao_financiadora="UK PACT (UK Government ICF)",
+            data_limite=dl_iso,
+            status_oportunidade="aberto" if (dl_iso and dl_iso >= status_today().isoformat()) else "desconhecido",
+            link_origem=url,
+            link_detalhe=href,
+            idioma="en",
+            localidade="Reino Unido / Brasil",
+            fonte_oficial="uk_pact",
+        ))
+        if len(records) >= max_records:
+            break
+    return {"records": records, "paginas": 1, "state": "sucesso" if records else "vazio_confirmado"}

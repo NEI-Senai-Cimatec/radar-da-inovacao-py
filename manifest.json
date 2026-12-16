@@ -45,7 +45,7 @@
       "checksum": "02f99ad2c1a05bc4192e6099fd4d06bf"
     },
     "app/collectors/registry.py": {
-      "checksum": "1babcc69e12c925e9373b3b6587d260e"
+      "checksum": "ff51052bda3b0a1485253b6d045c4205"
     },
     "app/collectors/sources/__init__.py": {
       "checksum": "7ef022f6b4cfbe235a0051e2ec39c86a"
@@ -63,7 +63,7 @@
       "checksum": "940d9c2bb28508bfbd769491437c2c8d"
     },
     "app/collectors/sources/br_regional.py": {
-      "checksum": "2a55e1361e65ced2418af2be53984b46"
+      "checksum": "928d5bf86564f8b59d85367038d9b200"
     },
     "app/collectors/sources/eu_portals.py": {
       "checksum": "89920fef9f13622be2885998f8758c30"
@@ -72,7 +72,7 @@
       "checksum": "bb77770ffdaa752de48edabfbe5e4146"
     },
     "app/collectors/sources/intl_europe_un.py": {
-      "checksum": "e920c48be38cf451ef4ee26a2fb87163"
+      "checksum": "dd95a8937ee2e72e802c6b757231ae61"
     },
     "app/collectors/sources/us_federal.py": {
       "checksum": "99cdc0218a772fadc2a0da1b36a5992c"
@@ -93,7 +93,7 @@
       "checksum": "46cabafbecaa7c913deb2366d7da6cd1"
     },
     "app/db/schema.py": {
-      "checksum": "4f27e4fb0c4d0ea1ef8411affe2e50c4"
+      "checksum": "3f1b201cd7531069be5cfadb8591858a"
     },
     "app/domain/__init__.py": {
       "checksum": "d3fbd64e95acbb1935e1dcb4c65a23b3"
@@ -108,13 +108,13 @@
       "checksum": "8ecf077d053555dea74aed28fb508a67"
     },
     "app/domain/status.py": {
-      "checksum": "09301524e8f1163a3965f4f1b181fb6b"
+      "checksum": "19a0c2ec68f39f4e6db95ae37ed91369"
     },
     "app/domain/text_search.py": {
       "checksum": "85759ffa40f4ee9146a7bfc1ae3c588a"
     },
     "app/domain/units.py": {
-      "checksum": "f532a8379256b16ab3b407dc218106e9"
+      "checksum": "825f0d9190f205c3e8cd9c1ac67686c5"
     },
     "app/domain/validation.py": {
       "checksum": "ce3eda2c5c7efe93b9b7bffe9bfb1c8a"
@@ -218,17 +218,8 @@
     "pyproject.toml": {
       "checksum": "2d04d502eafdc4d0ee7c5956291ec2cc"
     },
-    "schema.sql": {
-      "checksum": "750a7a4f7601e1ccea15803cba8f94b4"
-    },
     "sql/setup_supabase_perfis.sql": {
       "checksum": "ed752183f5755ab854d6d065f3358d9d"
-    },
-    "static/NEI (2).png": {
-      "checksum": "2374926e8cb54409ca7dc7ad301d5109"
-    },
-    "static/NEI SEM FUNDO.png": {
-      "checksum": "9a1553ea9fcfe5163922f2f80087d4b4"
     },
     "static/auth.js": {
       "checksum": "662d35d1d183b41a0aa82b904a39fd70"
@@ -242,14 +233,8 @@
     "static/logotipo-SENAI-CIMATEC-Vjul2025 1.png": {
       "checksum": "270b2a2cc909d974cd7e9c8a3fb39fd7"
     },
-    "static/nei_logo_login.jpg": {
-      "checksum": "c3d0f3ec838d12fa9d6bc15ce0782981"
-    },
     "static/radar_api_bridge.js": {
       "checksum": "72f54205358d3cfb681023b40b7dbcb9"
-    },
-    "static/radar_inovacao_logo.jpg": {
-      "checksum": "cc3640ebfd086a74e94320f79a4b9ef1"
     },
     "static/radar_inovacao_logo.png": {
       "checksum": "cc3640ebfd086a74e94320f79a4b9ef1"
@@ -262,9 +247,6 @@
     },
     "static/radar_ui.js": {
       "checksum": "7eb6bab2d57f1ee5609a5335bc4103cb"
-    },
-    "static/senai_cimatec.jpg": {
-      "checksum": "5134d2e95151c3e1ca2d55024154fe5f"
     },
     "static/styles.css": {
       "checksum": "d1a280ab93485204e4b45c034cfb74cd"
@@ -332,23 +314,11 @@
     "tools/auto_collect.py": {
       "checksum": "5bbaab57912d10ba995253ba22c9a05c"
     },
-    "tools/clean_database.py": {
-      "checksum": "ceb6d4f7f791d5e9a1beaefa4a3af990"
-    },
     "tools/pdf_extract.py": {
       "checksum": "178368c1a47be3fb92e0b5d2348396e1"
     },
-    "tools/sqlite_recover.py": {
-      "checksum": "47303a4035e8c7cc78d2235557914c09"
-    },
     "tools/stealth_fetch.py": {
       "checksum": "767e6956ddcba4d9bba1440f4403250d"
-    },
-    "tools/test_supabase_ping.py": {
-      "checksum": "27583704401aaf81121436880db19b5a"
-    },
-    "tools/update_startups_campus.py": {
-      "checksum": "624013adc10b13467827a14c0b99e826"
     }
   }
 }

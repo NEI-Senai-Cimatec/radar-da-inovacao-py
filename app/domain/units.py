@@ -294,9 +294,11 @@ def infer_funder_type(entidade_std: str, pais: str = "Brasil") -> str:
         return "Empresa"
     if "sebrae" in el or "senai" in el:
         return "Sistema S"
-    if el in {"pnud", "horizon europe", "erc (ue)", "esa (ue)"}:
-        return "Organismo multilateral"
-    if "(eua)" in el or "alemanha" in el or ("brasil" not in pl and "brazil" not in pl):
+    if el in {"pnud", "horizon europe", "erc (ue)", "esa (ue)", "uk pact"}:
+        return "Organismo multilateral" if el != "uk pact" else "Governo estrangeiro"
+    if el == "ics":
+        return "Empresa"
+    if "(eua)" in el or "alemanha" in el or "reino unido" in pl or ("brasil" not in pl and "brazil" not in pl):
         return "Governo estrangeiro"
     return "Agência federal"
 

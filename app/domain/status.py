@@ -391,6 +391,8 @@ def standardize_funder_name(entidade: Any, fonte_oficial: Any = "", titulo: Any 
         (lambda: fid == "embrapa" or "embrapa" in ent_l, "Embrapa"),
         (lambda: fid == "sudene" or "sudene" in ent_l, "SUDENE"),
         (lambda: fid == "softex" or "softex" in ent_l, "Softex"),
+        (lambda: fid == "uk_pact" or "uk pact" in ent_l or "ukpacket" in ent_l, "UK PACT"),
+        (lambda: fid == "ics" or ent_l == "ics" or "clima e sociedade" in ent_l, "iCS"),
     ]
     out = ent
     for cond, label in rules:

@@ -22,13 +22,14 @@ from app.collectors.sources.br_regional import (
     collect_faperj,
     collect_fapesp,
     collect_funcap,
+    collect_ics,
     collect_pncp_gov,
     collect_sebrae,
     collect_sudene,
 )
 from app.collectors.sources.eu_portals import collect_erc, collect_esa_solutions, collect_horizon_europe, collect_quantum
 from app.collectors.sources.generic import collect_generic_official
-from app.collectors.sources.intl_europe_un import collect_daad, collect_humboldt, collect_undp, collect_world_bank
+from app.collectors.sources.intl_europe_un import collect_daad, collect_humboldt, collect_uk_pact, collect_undp, collect_world_bank
 from app.collectors.sources.us_federal import (
     collect_darpa_quantum_benchmarking,
     collect_doe_ascr,
@@ -78,6 +79,8 @@ COLLECTOR_REGISTRY: dict[str, CollectorFn] = {
     "sebrae": collect_sebrae,
     "fapesp": collect_fapesp,
     "faperj": collect_faperj,
+    "ics": collect_ics,
+    "uk_pact": collect_uk_pact,
     "horizon_europe": collect_horizon_europe,
     "erc": collect_erc,
     "quantum": collect_quantum,

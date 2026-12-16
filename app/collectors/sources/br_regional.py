@@ -105,6 +105,49 @@ def collect_bnb_hubine(source_row: dict[str, Any], max_pages: int = 3, max_recor
     return {"records": records, "paginas": 1, "state": "sucesso" if records else "vazio_confirmado"}
 
 
+def collect_ics(source_row: dict[str, Any], max_pages: int = 3, max_records: int = 20) -> dict[str, Any]:
+    url = source_row.get("url_oportunidades") or "https://climaesociedade.org/editais/"
+    res = safe_request_page(url, timeout=20.0, use_browser_fallback=True)
+    if not res.get("ok"):
+        return {"records": [], "paginas": 0, "state": "erro_rede"}
+    soup = BeautifulSoup(res["html"], "lxml")
+    records: list[dict[str, Any]] = []
+    seen_urls: set[str] = set()
+    for a in soup.select("a[href*='/edital/']"):
+        href = resolve_url(url, a.get("href"))
+        tit = normalize_ws(a.get_text(" ", strip=True))
+        if not href or not tit or len(tit) < 10 or href in seen_urls:
+            continue
+        seen_urls.add(href)
+        det = safe_request_page(href, timeout=15.0)
+        det_txt = extract_structured_page_text(det["html"])[:15000] if det.get("ok") else ""
+        sched = resolve_schedule([{"events": extract_labeled_events(det_txt), "ordem": 1}]) if det_txt else {}
+        dl_s = str(sched.get("data_limite") or "")[:10] or None
+        is_closed = bool(re.search(r"inscri[çc][õo]es\s+encerradas|edital\s+encerrado|chamada\s+encerrada", det_txt[:1500], re.IGNORECASE))
+        st_op = "encerrado" if (is_closed or (dl_s and dl_s < status_today().isoformat())) else ("aberto" if dl_s else "desconhecido")
+        records.append(make_base_record(
+            id_registro=make_id("ics", href, tit),
+            entidade="iCS",
+            pais_origem="Brasil",
+            titulo=tit,
+            descricao_resumida=det_txt[:450] if det_txt else tit,
+            descricao_completa=det_txt[:4000] if det_txt else None,
+            texto_bruto=det_txt[:15000] if det_txt else None,
+            tipo_oportunidade="Fomento à pesquisa",
+            instituicao_financiadora="Instituto Clima e Sociedade (iCS)",
+            data_limite=dl_s,
+            status_oportunidade=st_op,
+            link_origem=url,
+            link_detalhe=href,
+            idioma="pt",
+            localidade="Brasil",
+            fonte_oficial="ics",
+        ))
+        if len(records) >= max_records:
+            break
+    return {"records": records, "paginas": 1, "state": "sucesso" if records else "vazio_confirmado"}
+
+
 def collect_funcap(source_row: dict[str, Any], max_pages: int = 3, max_records: int = 20) -> dict[str, Any]:
     url = "https://montenegro.funcap.ce.gov.br/sugba/editais-site-wordpress"
     res = safe_request_page(url, use_browser_fallback=True)
@@ -326,6 +369,49 @@ def collect_fapesp(source_row: dict[str, Any], max_pages: int = 3, max_records: 
     return {"records": records, "paginas": 1, "state": "sucesso" if records else "vazio_confirmado"}
 
 
+def collect_ics(source_row: dict[str, Any], max_pages: int = 3, max_records: int = 20) -> dict[str, Any]:
+    url = source_row.get("url_oportunidades") or "https://climaesociedade.org/editais/"
+    res = safe_request_page(url, timeout=20.0, use_browser_fallback=True)
+    if not res.get("ok"):
+        return {"records": [], "paginas": 0, "state": "erro_rede"}
+    soup = BeautifulSoup(res["html"], "lxml")
+    records: list[dict[str, Any]] = []
+    seen_urls: set[str] = set()
+    for a in soup.select("a[href*='/edital/']"):
+        href = resolve_url(url, a.get("href"))
+        tit = normalize_ws(a.get_text(" ", strip=True))
+        if not href or not tit or len(tit) < 10 or href in seen_urls:
+            continue
+        seen_urls.add(href)
+        det = safe_request_page(href, timeout=15.0)
+        det_txt = extract_structured_page_text(det["html"])[:15000] if det.get("ok") else ""
+        sched = resolve_schedule([{"events": extract_labeled_events(det_txt), "ordem": 1}]) if det_txt else {}
+        dl_s = str(sched.get("data_limite") or "")[:10] or None
+        is_closed = bool(re.search(r"inscri[çc][õo]es\s+encerradas|edital\s+encerrado|chamada\s+encerrada", det_txt[:1500], re.IGNORECASE))
+        st_op = "encerrado" if (is_closed or (dl_s and dl_s < status_today().isoformat())) else ("aberto" if dl_s else "desconhecido")
+        records.append(make_base_record(
+            id_registro=make_id("ics", href, tit),
+            entidade="iCS",
+            pais_origem="Brasil",
+            titulo=tit,
+            descricao_resumida=det_txt[:450] if det_txt else tit,
+            descricao_completa=det_txt[:4000] if det_txt else None,
+            texto_bruto=det_txt[:15000] if det_txt else None,
+            tipo_oportunidade="Fomento à pesquisa",
+            instituicao_financiadora="Instituto Clima e Sociedade (iCS)",
+            data_limite=dl_s,
+            status_oportunidade=st_op,
+            link_origem=url,
+            link_detalhe=href,
+            idioma="pt",
+            localidade="Brasil",
+            fonte_oficial="ics",
+        ))
+        if len(records) >= max_records:
+            break
+    return {"records": records, "paginas": 1, "state": "sucesso" if records else "vazio_confirmado"}
+
+
 def collect_faperj(source_row: dict[str, Any], max_pages: int = 3, max_records: int = 20) -> dict[str, Any]:
     url = "https://www.faperj.br/?id=editais"
     res = safe_request_page(url, use_browser_fallback=True)
@@ -350,4 +436,47 @@ def collect_faperj(source_row: dict[str, Any], max_pages: int = 3, max_records: 
             ))
             if len(records) >= max_records:
                 break
+    return {"records": records, "paginas": 1, "state": "sucesso" if records else "vazio_confirmado"}
+
+
+def collect_ics(source_row: dict[str, Any], max_pages: int = 3, max_records: int = 20) -> dict[str, Any]:
+    url = source_row.get("url_oportunidades") or "https://climaesociedade.org/editais/"
+    res = safe_request_page(url, timeout=20.0, use_browser_fallback=True)
+    if not res.get("ok"):
+        return {"records": [], "paginas": 0, "state": "erro_rede"}
+    soup = BeautifulSoup(res["html"], "lxml")
+    records: list[dict[str, Any]] = []
+    seen_urls: set[str] = set()
+    for a in soup.select("a[href*='/edital/']"):
+        href = resolve_url(url, a.get("href"))
+        tit = normalize_ws(a.get_text(" ", strip=True))
+        if not href or not tit or len(tit) < 10 or href in seen_urls:
+            continue
+        seen_urls.add(href)
+        det = safe_request_page(href, timeout=15.0)
+        det_txt = extract_structured_page_text(det["html"])[:15000] if det.get("ok") else ""
+        sched = resolve_schedule([{"events": extract_labeled_events(det_txt), "ordem": 1}]) if det_txt else {}
+        dl_s = str(sched.get("data_limite") or "")[:10] or None
+        is_closed = bool(re.search(r"inscri[çc][õo]es\s+encerradas|edital\s+encerrado|chamada\s+encerrada", det_txt[:1500], re.IGNORECASE))
+        st_op = "encerrado" if (is_closed or (dl_s and dl_s < status_today().isoformat())) else ("aberto" if dl_s else "desconhecido")
+        records.append(make_base_record(
+            id_registro=make_id("ics", href, tit),
+            entidade="iCS",
+            pais_origem="Brasil",
+            titulo=tit,
+            descricao_resumida=det_txt[:450] if det_txt else tit,
+            descricao_completa=det_txt[:4000] if det_txt else None,
+            texto_bruto=det_txt[:15000] if det_txt else None,
+            tipo_oportunidade="Fomento à pesquisa",
+            instituicao_financiadora="Instituto Clima e Sociedade (iCS)",
+            data_limite=dl_s,
+            status_oportunidade=st_op,
+            link_origem=url,
+            link_detalhe=href,
+            idioma="pt",
+            localidade="Brasil",
+            fonte_oficial="ics",
+        ))
+        if len(records) >= max_records:
+            break
     return {"records": records, "paginas": 1, "state": "sucesso" if records else "vazio_confirmado"}
