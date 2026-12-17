@@ -260,6 +260,12 @@ def collect_all_sources(
             if recs:
                 up = upsert_opportunities(db, recs)
                 total_saved += up["inserted"]
+                if not db.is_postgres and not os.getenv("PYTEST_CURRENT_TEST"):
+                    try:
+                        from app.db.repository import sync_rows_via_supabase_rest
+                        sync_rows_via_supabase_rest(recs)
+                    except Exception:
+                        pass
             if log_st == "erro":
                 failed_sources.append({"fonte": sid, "motivo": out.get("error") or diag.get("mensagem") or st})
 

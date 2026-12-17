@@ -399,3 +399,49 @@ def delete_evento(db: Any, evento_id: int) -> bool:
         return False
     db.execute("DELETE FROM eventos_universidade WHERE id = ?", [int(evento_id)])
     return True
+
+
+def sync_rows_via_supabase_rest(rows: list[dict[str, Any]], batch_size: int = 50) -> int:
+    """Envia oportunidades para o Supabase via PostgREST HTTPS (porta 443) quando Postgres direto está bloqueado."""
+    if not rows:
+        return 0
+    import math
+    import httpx
+    from app.config import get_settings
+
+    settings = get_settings()
+    sb_url = settings["supabase_url"].rstrip("/")
+    sb_key = settings["supabase_anon_key"]
+    if not sb_url or not sb_key:
+        return 0
+
+    headers = {
+        "apikey": sb_key,
+        "Authorization": f"Bearer {sb_key}",
+        "Content-Type": "application/json",
+        "Prefer": "resolution=merge-duplicates,return=minimal",
+    }
+    sent = 0
+    with httpx.Client(timeout=30.0) as client:
+        for i in range(0, len(rows), batch_size):
+            batch = []
+            for row in rows[i : i + batch_size]:
+                clean: dict[str, Any] = {}
+                for k, v in row.items():
+                    if k == "proveniencia_json":
+                        continue
+                    if isinstance(v, float) and (math.isnan(v) or math.isinf(v)):
+                        v = None
+                    if k == "fluxo_continuo" and v is not None:
+                        v = int(bool(v))
+                    clean[k] = v
+                batch.append(clean)
+            r = client.post(
+                f"{sb_url}/rest/v1/oportunidades?on_conflict=id_registro",
+                headers=headers,
+                json=batch,
+            )
+            if r.status_code not in {200, 201, 204}:
+                raise RuntimeError(f"Supabase REST upsert falhou (HTTP {r.status_code}): {r.text[:250]}")
+            sent += len(batch)
+    return sent
