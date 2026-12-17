@@ -992,6 +992,7 @@
     el("dev_ed_kw").value = isEdit ? (row.palavras_chave || "") : "";
     el("dev_ed_descricao").value = isEdit ? (row.descricao_resumida || "") : "";
     el("dev_ed_auto_adherence").checked = true;
+    if (el("dev_ed_err")) { el("dev_ed_err").style.display = "none"; el("dev_ed_err").textContent = ""; }
     emit("radar_sync_dev_fluxo", {});
     bootstrap.Modal.getOrCreateInstance(modalEl).show();
   }
@@ -1195,8 +1196,13 @@
     }
   };
 
+  function _onBridgeReady(fn) {
+    if (document.readyState !== "loading") fn();
+    else document.addEventListener("DOMContentLoaded", fn);
+  }
+
   // Listeners diretos de botões, selects e modais
-  document.addEventListener("DOMContentLoaded", function () {
+  _onBridgeReady(function () {
     if (window.jQuery) {
       setTimeout(function () {
         window.jQuery(document).trigger("shiny:connected").trigger("shiny:sessioninitialized");
@@ -1515,8 +1521,14 @@
       }
     });
     if (el("btn_dev_save_edital")) el("btn_dev_save_edital").addEventListener("click", async function () {
+      var btnSave = this;
+      var origHtml = btnSave.innerHTML;
+      var errBox = el("dev_ed_err");
+      if (errBox) { errBox.style.display = "none"; errBox.textContent = ""; }
+      btnSave.disabled = true;
+      btnSave.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Salvando...';
       try {
-        var valRaw = el("dev_ed_valor").value;
+        var valRaw = String(el("dev_ed_valor").value || "").trim().replace(",", ".");
         var res = await apiFetch("/api/dev/editais", {
           method: "POST",
           body: JSON.stringify({
@@ -1542,9 +1554,14 @@
         bootstrap.Modal.getOrCreateInstance(el("modal_dev_edital")).hide();
         emit("radar_toast", { message: "Edital salvo! Aderência: " + (res.campus || "A classificar") });
         await refreshDevEditais();
-        await syncPortalCacheAfterEdit();
+        syncPortalCacheAfterEdit();
       } catch (err) {
-        emit("radar_toast", { message: err.message });
+        var msg = (err && err.message) || "Erro ao salvar edital.";
+        if (errBox) { errBox.textContent = msg; errBox.style.display = "block"; }
+        emit("radar_toast", { message: msg });
+      } finally {
+        btnSave.disabled = false;
+        btnSave.innerHTML = origHtml;
       }
     });
 
