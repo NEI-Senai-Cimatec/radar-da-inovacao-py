@@ -1504,13 +1504,6 @@
         emit("radar_toast", { message: err.message });
       }
     });
-    document.addEventListener("change", async function (e) {
-      var sel = e.target.closest(".dev-role-sel");
-      if (sel) {
-        var r = await apiFetch("/api/dev/users/role", { method: "POST", body: JSON.stringify({ user_id: sel.getAttribute("data-uid"), cargo: sel.value }) });
-        emit("radar_toast", { message: r.message || "Cargo atualizado" });
-      }
-    });
     document.addEventListener("click", async function (e) {
       var editEvBtn = e.target.closest("[data-dev-edit-evento]");
       if (editEvBtn) {
