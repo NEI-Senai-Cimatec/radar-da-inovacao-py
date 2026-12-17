@@ -250,6 +250,8 @@ def classify_scope_type(titulo: str = "", descricao: str = "", url: str = "", fo
     u = str(url or "").lower()
     td = f"{t} {d}"
 
+    if len(re.sub(r"[^a-z0-9]", "", t)) < 4:
+        return "sintetico"
     if t in SYNTHETIC_TITLES:
         return "sintetico"
     if t in _INTERSTITIAL_TITLES or "sua conexao nao e particular" in t or "privacy error" in t or _RE_JUNK_TITLE.search(t):
