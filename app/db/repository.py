@@ -19,6 +19,18 @@ def read_table(db: Any, table_name: str, order_by: str | None = None) -> list[di
 
 
 def read_app_data(db: Any, only_validated: bool = True) -> dict[str, Any]:
+    opp_cols = [c for c in db.list_columns("oportunidades") if c != "proveniencia_json"]
+    if opp_cols:
+        sel_expr = ", ".join(
+            ("LEFT(texto_bruto, 4000) AS texto_bruto" if db.is_postgres else "substr(texto_bruto, 1, 4000) AS texto_bruto")
+            if c == "texto_bruto"
+            else c
+            for c in opp_cols
+        )
+        opp_sql = f"SELECT {sel_expr} FROM oportunidades"
+    else:
+        opp_sql = "SELECT * FROM oportunidades"
+
     with db.connect() as conn:
         def _fetch(sql: str) -> list[dict[str, Any]]:
             cur = conn.cursor()
@@ -31,7 +43,7 @@ def read_app_data(db: Any, only_validated: bool = True) -> dict[str, Any]:
                 for row in rows
             ]
 
-        opps = _fetch("SELECT * FROM oportunidades")
+        opps = _fetch(opp_sql)
         if only_validated:
             opps = filter_validated(opps)
         profile_rows = _fetch("SELECT * FROM perfil_usuario WHERE id = 1")

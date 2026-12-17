@@ -7,19 +7,24 @@ from typing import Any
 from app.domain.text_search import normalize_text
 
 _CURRENCY_RE = re.compile(
+    r"(?:"
     r"(?P<cur>R\$|US\$|U\$|CAD|EUR|USD|GBP|€|£|\$)\s*"
     r"(?P<num>\d[\d.,]*)"
     r"(?:\s*(?:-|a|até|to)\s*(?:R\$|US\$|U\$|€|£|\$)?\s*\d[\d.,]*)?"
-    r"\s*(?P<mult>bilh(?:ão|ões|oes)|milh(?:ão|ões|oes)|billion|million|thousand|\bmil\b|[MBK](?![a-zA-Z]))?",
+    r"\s*(?P<mult>bilh(?:ão|ões|oes)|milh(?:ão|ões|oes)|billion|million|thousand|\bmil\b|[MBK](?![a-zA-Z]))?"
+    r"|"
+    r"(?P<num2>\d[\d.,]*)\s*(?P<mult2>bilh(?:ão|ões|oes)|milh(?:ão|ões|oes)|billion|million|thousand)\s*(?P<cur2>EUR|USD|BRL|GBP|reais|euros|d[oó]lares)"
+    r")",
     re.IGNORECASE,
 )
 
 _POS_CTX_RE = re.compile(
-    r"(?:valor\s+global|valor\s+total|valor\s+do\s+edital|valor\s+(?:de\s+)?premia[çc][ãa]o|"
-    r"premia[çc][ãa]o|pr[êe]mio|recursos\s+(?:de|no\s+valor|totais|dispon[íi]veis|alocados|oriundos)|"
+    r"(?:valor\s+global|valor\s+total|valor\s+do\s+edital|valor\s+(?:de\s+)?premia[çc][ãa]o|valor\s+m[aá]ximo|"
+    r"premia[çc][ãa]o|pr[êe]mio|recursos\s+(?:de|no\s+valor|totais|dispon[íi]veis|alocados|oriundos|n[aã]o\s+reembols[aá]veis)|"
     r"investimento|financiamento|fomento|subven[çc][ãa]o|aporte|montante|or[çc]amento|dota[çc][ãa]o|"
-    r"teto|aux[íi]lio|bolsa|apoio\s+financeiro|contemplad[oa]s|"
-    r"expected\s+project\s+funding|estimated\s+total\s+program\s+funding|award\s+ceiling|award\s+amount|"
+    r"teto|aux[íi]lio|bolsa|apoio\s+financeiro|contemplad[oa]s|global\s+de|"
+    r"expected\s+project\s+funding|estimated\s+total\s+program\s+funding|total\s+estimated\s+funding|estimated\s+funding|"
+    r"award\s+ceiling|award\s+amount|maximum\s+(?:eu\s+)?contribution|contribution\s+per\s+project|indicative\s+budget|"
     r"maximum\s+award|total\s+funding|program\s+funding|total\s+budget|limited\s+to|prize|fellowship|stipend|"
     r"funding\s+of|budget\s+of|available\s+funding|worth|up\s+to)",
     re.IGNORECASE,
@@ -125,11 +130,20 @@ def extract_explicit_funding_value(row: dict[str, Any]) -> tuple[float, str, str
         if not text:
             continue
         for m in _CURRENCY_RE.finditer(text):
-            cur = _norm_currency(m.group("cur"), default_currency=default_cur)
-            base_num = _parse_num_token(m.group("num"), cur)
+            raw_cur = m.group("cur") or m.group("cur2") or ""
+            raw_num = m.group("num") or m.group("num2") or ""
+            raw_mult = m.group("mult") or m.group("mult2")
+            if raw_cur.lower().startswith("reai"):
+                raw_cur = "BRL"
+            elif raw_cur.lower().startswith("euro"):
+                raw_cur = "EUR"
+            elif raw_cur.lower().startswith("d"):
+                raw_cur = "USD"
+            cur = _norm_currency(raw_cur, default_currency=default_cur)
+            base_num = _parse_num_token(raw_num, cur)
             if base_num is None:
                 continue
-            mult = _multiplier(m.group("mult"))
+            mult = _multiplier(raw_mult)
             if mult == 1_000.0 and base_num >= 10_000:
                 mult = 1.0
             val = round(base_num * mult, 2)

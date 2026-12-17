@@ -39,7 +39,7 @@ from app.domain.units import (
 
 _CACHE_LOCK = threading.RLock()
 _PORTFOLIO_CACHE: dict[str, Any] = {"ts": 0.0, "data": None}
-_CACHE_TTL_SEC = 180.0
+_CACHE_TTL_SEC = 900.0
 
 
 def invalidate_portfolio_cache() -> None:

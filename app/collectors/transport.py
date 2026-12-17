@@ -264,8 +264,15 @@ def extract_structured_page_text(html_text: str) -> str:
     if not html_text:
         return ""
     soup = BeautifulSoup(html_text, "lxml")
-    for tag in soup(["script", "style", "noscript", "svg"]):
+    for tag in soup(["script", "style", "noscript", "svg", "nav", "header", "footer"]):
         tag.decompose()
+    for sel in (
+        ".social-links", "#social-links", ".toggle-social-links", ".social-share",
+        "#plone-document-byline", ".documentByLine", "#portal-breadcrumbs", ".breadcrumb",
+        "#viewlet-above-content", "#viewlet-below-content", ".share-buttons",
+    ):
+        for el in soup.select(sel):
+            el.decompose()
     return normalize_lines_ws(soup.get_text("\n"))
 
 

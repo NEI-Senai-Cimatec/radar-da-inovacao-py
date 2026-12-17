@@ -11,6 +11,7 @@ from app.domain.status import (
     classify_abrangencia_nivel,
     classify_categoria_pesquisa,
     classify_tipo_oportunidade,
+    clean_opportunity_text,
     deadline_band,
     deadline_days_remaining,
     derive_status_row,
@@ -38,7 +39,7 @@ UNIT_META: dict[str, dict[str, Any]] = {
         "full": "QuIIN · Instituto de Ciência e Tecnologia Quântica",
         "subtab": "QuIIN",
         "tone": "#6D28D9",
-        "logo": "unit_logos/cimatec.webp",
+        "logo": "unit_logos/quiin.png",
         "eixo_label": "Eixo Temático Quântico",
         "table_title": "Oportunidades para o QuIIN (Tecnologias Quânticas)",
         "ideia": ("projeto de PD&I em computação, comunicação ou sensoriamento quântico", "QuIIN (SENAI CIMATEC) + grupo de pesquisa internacional + empresa parceira"),
@@ -380,7 +381,8 @@ def enrich_opportunities_v12(rows: list[dict[str, Any]]) -> list[dict[str, Any]]
         r["fx_rate"] = fx_res["fx_rate"]
         r["fx_date"] = fx_res["fx_date"]
 
-        desc_clean = str(r.get("descricao_resumida") or r.get("descricao_completa") or "").strip()
+        desc_raw = str(r.get("descricao_resumida") or r.get("descricao_completa") or "").strip()
+        desc_clean = clean_opportunity_text(desc_raw, titulo=r.get("titulo") or "")
         if desc_clean.lower() in {"", "na", "none", "resumo não disponível.", "resumo não disponível"}:
             desc_clean = ""
         r["objeto_display"] = desc_clean

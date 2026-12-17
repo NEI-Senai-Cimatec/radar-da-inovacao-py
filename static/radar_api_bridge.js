@@ -20,6 +20,11 @@
     lastUnitRows: [],
     devEditais: [],
     devEventos: [],
+    collectSources: [],
+    oppAbort: null,
+    unitAbort: null,
+    oppSeq: 0,
+    unitSeq: 0,
     tableSort: {
       results_table: { col: "", dir: "desc" },
       v12_unit_table: { col: "", dir: "desc" }
@@ -376,12 +381,20 @@
   }
 
   async function refreshOpportunities(recordHistory) {
+    if (STATE.oppAbort) {
+      try { STATE.oppAbort.abort(); } catch (_e) {}
+    }
+    var ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    STATE.oppAbort = ctrl;
+    var seq = ++STATE.oppSeq;
     setBusy(true, "Filtrando oportunidades...");
     try {
       var data = await apiFetch("/api/opportunities/query", {
         method: "POST",
+        signal: ctrl ? ctrl.signal : undefined,
         body: JSON.stringify(collectFilterPayload(recordHistory))
       });
+      if (seq !== STATE.oppSeq) return;
       STATE.lastRows = data.rows || [];
       renderOppKpis(data.kpis, STATE.lastRows);
       renderOppTable("results_table", STATE.lastRows, false);
@@ -390,13 +403,22 @@
         tb.textContent = (STATE.onlyTracked ? "★ Acompanhadas (" : "☆ Acompanhar (") + data.kpis.acompanhadas + ")";
         tb.classList.toggle("on", STATE.onlyTracked);
       }
+    } catch (err) {
+      if (err && err.name === "AbortError") return;
+      if (window.radarToast) window.radarToast((err && err.message) || "Erro ao aplicar filtros");
     } finally {
-      setBusy(false);
+      if (seq === STATE.oppSeq) setBusy(false);
     }
   }
 
   async function refreshUnitView() {
     syncUniversidadeSubtabs();
+    if (STATE.unitAbort) {
+      try { STATE.unitAbort.abort(); } catch (_e) {}
+    }
+    var ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    STATE.unitAbort = ctrl;
+    var seq = ++STATE.unitSeq;
     setBusy(true, "Carregando unidade...");
     try {
       var payload = Object.assign(collectFilterPayload(false), {
@@ -404,7 +426,12 @@
         eixo: el("v12_unit_eixo") ? el("v12_unit_eixo").value : "",
         level: el("v12_unit_level") ? el("v12_unit_level").value : "ms"
       });
-      var data = await apiFetch("/api/opportunities/unit-query", { method: "POST", body: JSON.stringify(payload) });
+      var data = await apiFetch("/api/opportunities/unit-query", {
+        method: "POST",
+        signal: ctrl ? ctrl.signal : undefined,
+        body: JSON.stringify(payload)
+      });
+      if (seq !== STATE.unitSeq) return;
       STATE.lastUnitRows = data.rows || [];
       var m = data.meta || {};
       if (el("v12_unit_banner_ui")) {
@@ -420,8 +447,11 @@
         el("cEixoDL").innerHTML = (m.eixos || []).map(function (e) { return '<option value="' + esc(e) + '"></option>'; }).join("");
       }
       renderOppTable("v12_unit_table", STATE.lastUnitRows, true);
+    } catch (err) {
+      if (err && err.name === "AbortError") return;
+      if (window.radarToast) window.radarToast((err && err.message) || "Erro ao carregar unidade");
     } finally {
-      setBusy(false);
+      if (seq === STATE.unitSeq) setBusy(false);
     }
   }
 
@@ -630,15 +660,19 @@
       renderOverview(boot.overview);
       renderCategoryChips(boot.categories);
       renderCriteriaTable(boot.criteria_rows);
-      await refreshSavedSearches();
-      var bl = await apiFetch("/api/bulletins/sem");
-      if (el("weekly_bulletin_preview_ui")) el("weekly_bulletin_preview_ui").innerHTML = bl.html || "";
-      var mn = await apiFetch("/api/bulletins/men");
-      if (el("monthly_review_preview_ui")) el("monthly_review_preview_ui").innerHTML = mn.html || "";
-    } catch (err) {
-      if (window.radarToast) window.radarToast("Erro ao inicializar portal: " + err.message);
-    } finally {
       setBusy(false);
+      Promise.allSettled([
+        refreshSavedSearches(),
+        apiFetch("/api/bulletins/sem").then(function (bl) {
+          if (el("weekly_bulletin_preview_ui")) el("weekly_bulletin_preview_ui").innerHTML = bl.html || "";
+        }),
+        apiFetch("/api/bulletins/men").then(function (mn) {
+          if (el("monthly_review_preview_ui")) el("monthly_review_preview_ui").innerHTML = mn.html || "";
+        })
+      ]);
+    } catch (err) {
+      setBusy(false);
+      if (window.radarToast) window.radarToast("Erro ao inicializar portal: " + err.message);
     }
   }
 
@@ -1023,14 +1057,82 @@
       }
     });
 
-    // Coleta manual modal
-    if (el("btn_collect_official")) el("btn_collect_official").addEventListener("click", function () {
+    // Coleta manual modal com seleção individual de fontes
+    function updateCollectSourcesCount() {
+      var boxes = document.querySelectorAll(".collect-src-chk");
+      var sel = 0;
+      boxes.forEach(function (b) { if (b.checked) sel++; });
+      if (el("collect_sources_count")) el("collect_sources_count").textContent = sel + "/" + boxes.length;
+    }
+
+    function renderCollectSourcesList(filterTxt) {
+      var listEl = el("collect_sources_list");
+      if (!listEl) return;
+      var q = String(filterTxt || "").trim().toLowerCase();
+      var existingChecked = {};
+      listEl.querySelectorAll(".collect-src-chk").forEach(function (b) {
+        existingChecked[b.value] = b.checked;
+      });
+      var hasExisting = Object.keys(existingChecked).length > 0;
+      listEl.innerHTML = (STATE.collectSources || []).map(function (s) {
+        var sid = s.id_fonte || "";
+        var lbl = (s.sigla ? s.sigla + " · " : "") + (s.nome_fonte || sid);
+        var match = !q || lbl.toLowerCase().indexOf(q) !== -1 || sid.toLowerCase().indexOf(q) !== -1;
+        var checked = hasExisting ? !!existingChecked[sid] : true;
+        return '<label class="form-check small mb-0" style="display:' + (match ? "flex" : "none") + ';align-items:center;gap:6px;cursor:pointer">' +
+          '<input type="checkbox" class="form-check-input collect-src-chk mt-0" value="' + esc(sid) + '"' + (checked ? " checked" : "") + ' />' +
+          '<span class="text-truncate" title="' + esc(lbl) + '">' + esc(lbl) + "</span></label>";
+      }).join("");
+      listEl.querySelectorAll(".collect-src-chk").forEach(function (b) {
+        b.addEventListener("change", updateCollectSourcesCount);
+      });
+      updateCollectSourcesCount();
+    }
+
+    if (el("btn_collect_official")) el("btn_collect_official").addEventListener("click", async function () {
       bootstrap.Modal.getOrCreateInstance(el("modal_collect")).show();
+      if (!STATE.collectSources || !STATE.collectSources.length) {
+        try {
+          var sdata = await apiFetch("/api/collect/sources");
+          STATE.collectSources = sdata.sources || [];
+        } catch (err) {
+          emit("radar_toast", { message: err.message || "Erro ao carregar fontes" });
+          STATE.collectSources = [];
+        }
+      }
+      renderCollectSourcesList(el("collect_sources_filter") ? el("collect_sources_filter").value : "");
+    });
+    if (el("collect_sources_filter")) el("collect_sources_filter").addEventListener("input", function () {
+      var q = this.value.trim().toLowerCase();
+      document.querySelectorAll("#collect_sources_list label").forEach(function (lbl) {
+        var txt = (lbl.textContent || "").toLowerCase();
+        var val = (lbl.querySelector("input") ? lbl.querySelector("input").value : "").toLowerCase();
+        lbl.style.display = (!q || txt.indexOf(q) !== -1 || val.indexOf(q) !== -1) ? "flex" : "none";
+      });
+    });
+    if (el("btn_collect_select_all")) el("btn_collect_select_all").addEventListener("click", function () {
+      document.querySelectorAll(".collect-src-chk").forEach(function (b) {
+        if (b.closest("label") && b.closest("label").style.display !== "none") b.checked = true;
+      });
+      updateCollectSourcesCount();
+    });
+    if (el("btn_collect_select_none")) el("btn_collect_select_none").addEventListener("click", function () {
+      document.querySelectorAll(".collect-src-chk").forEach(function (b) {
+        if (b.closest("label") && b.closest("label").style.display !== "none") b.checked = false;
+      });
+      updateCollectSourcesCount();
     });
     if (el("confirm_collect_official")) el("confirm_collect_official").addEventListener("click", async function () {
+      var selected = [];
+      document.querySelectorAll(".collect-src-chk:checked").forEach(function (b) { selected.push(b.value); });
+      if (!selected.length) {
+        emit("radar_toast", { message: "Selecione ao menos uma fonte para coletar." });
+        return;
+      }
       var res = await apiFetch("/api/collect/run", {
         method: "POST",
         body: JSON.stringify({
+          sources: selected,
           max_pages: parseInt(el("collect_max_pages").value || "5", 10),
           max_records: parseInt(el("collect_max_records").value || "20", 10),
           use_ai: !!el("collect_use_ai").checked,

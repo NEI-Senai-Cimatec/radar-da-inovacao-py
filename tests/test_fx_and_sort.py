@@ -94,3 +94,17 @@ def test_explicit_value_extractor_rejects_false_positives():
         "texto_bruto": "Receita Operacional Bruta Média Empresa II R$ 300.000.000,00.",
         "pais_origem": "Brasil",
     }) is None
+
+    # Formato "20 million EUR" (Horizon Europe / Quantum) e _extract_budget_from_map com lista
+    assert extract_explicit_funding_value({
+        "titulo": "Quantum Call",
+        "descricao_completa": "Total indicative budget is 20 million EUR for selected consortia.",
+        "pais_origem": "União Europeia",
+    })[:2] == (20000000.0, "EUR")
+
+    from app.collectors.sources.eu_portals import _extract_budget_from_map
+    assert _extract_budget_from_map({
+        "budgetTopicActionMap": {
+            "117121": [{"budgetYearMap": {"2026": "20000000"}, "minContribution": 5000000, "maxContribution": 20000000}]
+        }
+    }) == 20000000.0

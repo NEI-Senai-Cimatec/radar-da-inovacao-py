@@ -478,7 +478,8 @@ def init_database(db: Any) -> Any:
                 "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'"
             )
         }
-        if not _REQUIRED_PG_TABLES.issubset(existing_tables):
+        already_ready = _REQUIRED_PG_TABLES.issubset(existing_tables)
+        if not already_ready:
             with db.connect() as conn:
                 cur = conn.cursor()
                 cur.execute("SELECT pg_advisory_xact_lock(73421901)")
@@ -493,10 +494,15 @@ def init_database(db: Any) -> Any:
                     "prazo_submissao TEXT, local_evento TEXT, url TEXT, descricao TEXT, "
                     "criado_por TEXT, atualizado_em TEXT)"
                 )
-        ensure_missing_columns(db)
+            ensure_missing_columns(db)
         src_cnt = db.query("SELECT COUNT(*) AS n FROM fontes_financiamento")
-        if not src_cnt or src_cnt[0]["n"] < len(SOURCE_CATALOG):
+        has_sources = bool(src_cnt and src_cnt[0]["n"] >= len(SOURCE_CATALOG))
+        if not has_sources:
             seed_sources(db)
+        if already_ready and has_sources:
+            has_quiin = db.query("SELECT 1 AS ok FROM buscas_salvas WHERE nome_busca = 'QuIIN · Tecnologias Quânticas' LIMIT 1")
+            if has_quiin:
+                return db
     else:
         db.executescript(SQLITE_SCHEMA_SQL)
         ensure_missing_columns(db)

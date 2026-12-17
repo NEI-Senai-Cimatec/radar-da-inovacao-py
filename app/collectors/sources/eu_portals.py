@@ -96,37 +96,56 @@ def _clean_eu_portal_url(url: str, topic_id: str) -> str:
     return u or "https://ec.europa.eu/info/funding-tenders/opportunities/portal/"
 
 
+def _extract_budget_from_map(parsed: Any) -> float | None:
+    if not isinstance(parsed, dict):
+        return None
+    topic_map = parsed.get("budgetTopicActionMap") or {}
+    if not isinstance(topic_map, dict):
+        return None
+    best_val: float | None = None
+    for act_val in topic_map.values():
+        entries = act_val if isinstance(act_val, list) else ([act_val] if isinstance(act_val, dict) else [])
+        for act in entries:
+            if not isinstance(act, dict):
+                continue
+            ym = act.get("budgetYearMap") or {}
+            if isinstance(ym, dict):
+                for v in ym.values():
+                    try:
+                        num = float(v)
+                        if num > 0 and (best_val is None or num > best_val):
+                            best_val = num
+                    except (TypeError, ValueError):
+                        pass
+            for k in ("maxContribution", "minContribution", "totalBudget"):
+                try:
+                    num = float(act.get(k) or 0)
+                    if num > 0 and (best_val is None or num > best_val):
+                        best_val = num
+                except (TypeError, ValueError):
+                    pass
+    return best_val
+
+
 def _parse_eu_budget(md: dict[str, Any]) -> float | None:
     raw = _first_val(md.get("budgetOverview"))
     if not raw:
         return None
     try:
-        parsed = json.loads(raw)
-        topic_map = parsed.get("budgetTopicActionMap") or {}
-        last_val = None
-        for act in topic_map.values():
-            ym = act.get("budgetYearMap") or {}
-            for v in ym.values():
-                try:
-                    num = float(v)
-                    if num > 0:
-                        last_val = num
-                except (TypeError, ValueError):
-                    pass
-        return last_val
+        return _extract_budget_from_map(json.loads(raw))
     except Exception:
         return None
 
 
-def _enrich_topic_details(slug: str) -> tuple[str | None, bool, str | None]:
+def _enrich_topic_details(slug: str) -> tuple[str | None, bool, str | None, float | None, str]:
     if not slug:
-        return None, False, None
+        return None, False, None, None, ""
     url = f"https://ec.europa.eu/info/funding-tenders/opportunities/data/topicDetails/{slug.lower()}.json"
     try:
         with httpx.Client(timeout=15.0) as client:
             r = client.get(url, headers={"Accept": "application/json, */*"})
         if r.status_code != 200 or not r.content:
-            return None, False, None
+            return None, False, None, None, ""
         js = r.json()
         td = js.get("TopicDetails") or js
         actions = td.get("actions") or []
@@ -155,9 +174,12 @@ def _enrich_topic_details(slug: str) -> tuple[str | None, bool, str | None]:
         if deadlines:
             fut = sorted(d for d in deadlines if d >= today)
             dl = (fut[0] if fut else max(deadlines)).isoformat()
-        return dl, is_fc, st
+        budget = _extract_budget_from_map(td.get("budgetOverviewJSONItem"))
+        td_desc_raw = re.sub(r"<[^>]+>", " ", str(td.get("description") or ""))
+        td_desc = normalize_ws(td_desc_raw.replace("&amp;", "&").replace("&nbsp;", " "))
+        return dl, is_fc, st, budget, td_desc
     except Exception:
-        return None, False, None
+        return None, False, None, None, ""
 
 
 def _run_eu_portal_query(
@@ -217,14 +239,18 @@ def _run_eu_portal_query(
                 "encerrado" if ("31094503" in st_code or "closed" in st_code) else "desconhecido"
             )
         )
-        if not dl and topic_id:
-            dl_td, fc_td, st_td = _enrich_topic_details(topic_id)
-            if dl_td:
+        budget = _parse_eu_budget(md)
+        if (not dl or not budget or not desc) and topic_id:
+            dl_td, fc_td, st_td, budget_td, desc_td = _enrich_topic_details(topic_id)
+            if not dl and dl_td:
                 dl = dl_td
-            is_fc = fc_td
+            is_fc = is_fc or fc_td
             if st_td and status == "desconhecido":
                 status = st_td
-        budget = _parse_eu_budget(md)
+            if not budget and budget_td:
+                budget = budget_td
+            if desc_td and len(desc_td) > len(desc):
+                desc = desc_td
         det_url = _clean_eu_portal_url(_first_val(md.get("esST_URL")) or str(item.get("url") or ""), topic_id)
         records.append(make_base_record(
             id_registro=make_id(source_id if source_id != "horizon_europe" else "heu", call_id or topic_id or titulo),

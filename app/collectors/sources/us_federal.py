@@ -211,15 +211,26 @@ def collect_doe_ascr(source_row: dict[str, Any], max_pages: int = 5, max_records
             parent = a.find_parent(["p", "li", "div"])
             ctx_txt = normalize_ws(parent.get_text(" ", strip=True)) if parent else normalize_ws(a.get_text(" ", strip=True))
             dl = extract_submission_deadline_strict(ctx_txt)
+            val_fin = parse_money_text(ctx_txt)
+            pdf_txt = ""
+            if val_fin is None or dl is None:
+                pdf_txt = extract_text_from_pdf_url(href, max_pages=4) or ""
+                if dl is None and pdf_txt:
+                    dl = extract_submission_deadline_strict(pdf_txt)
+                if val_fin is None and pdf_txt:
+                    val_fin = parse_money_text(pdf_txt)
+            full_doe = f"{ctx_txt}\n\n{pdf_txt[:15000]}".strip() if pdf_txt else ctx_txt
             records.append(make_base_record(
-                id_registro=make_id("doe_ascr", foa_id, href),
+                id_registro=make_id("doe_ascr", foa_id),
                 entidade="DOE ASCR",
                 pais_origem="Estados Unidos",
                 titulo=f"{foa_id} - {normalize_ws(a.get_text(' ', strip=True))}"[:250],
                 descricao_resumida=ctx_txt[:700],
+                descricao_completa=full_doe[:4000],
+                texto_bruto=full_doe[:20000],
                 tipo_oportunidade="Fomento à pesquisa",
                 instituicao_financiadora="U.S. Department of Energy - Office of Science",
-                valor_financiado=parse_money_text(ctx_txt),
+                valor_financiado=val_fin,
                 moeda="USD",
                 data_limite=dl.isoformat() if dl else None,
                 status_oportunidade="aberto" if (dl and dl >= status_today()) else "aberto",
@@ -264,6 +275,8 @@ def collect_nsf_international(source_row: dict[str, Any], max_pages: int = 5, ma
             pais_origem="Estados Unidos",
             titulo=bun["title"],
             descricao_resumida=bun["summary"] or bun["title"],
+            descricao_completa=bun["text"][:4000] if bun.get("text") else None,
+            texto_bruto=bun["text"][:30000] if bun.get("text") else None,
             tipo_oportunidade="Fomento à pesquisa",
             instituicao_financiadora="National Science Foundation - Office of International Science and Engineering",
             moeda="USD",
@@ -292,6 +305,8 @@ def collect_nsf_qise(source_row: dict[str, Any], max_pages: int = 5, max_records
         pais_origem="Estados Unidos",
         titulo=bun["title"],
         descricao_resumida=bun["summary"] or bun["title"],
+        descricao_completa=bun["text"][:4000] if bun.get("text") else None,
+        texto_bruto=bun["text"][:30000] if bun.get("text") else None,
         tipo_oportunidade="Fomento à pesquisa",
         modalidade="supplement",
         instituicao_financiadora="National Science Foundation",
@@ -329,6 +344,8 @@ def collect_nsf_cise(source_row: dict[str, Any], max_pages: int = 5, max_records
             pais_origem="Estados Unidos",
             titulo=bun["title"],
             descricao_resumida=bun["summary"] or bun["title"],
+            descricao_completa=bun["text"][:4000] if bun.get("text") else None,
+            texto_bruto=bun["text"][:30000] if bun.get("text") else None,
             tipo_oportunidade="Fomento à pesquisa",
             instituicao_financiadora="National Science Foundation - CISE",
             moeda="USD",
@@ -371,6 +388,8 @@ def _collect_doe_foa_gated(source_id: str, entidade: str, url: str, extra_area: 
             pais_origem="Estados Unidos",
             titulo=bun["title"],
             descricao_resumida=bun["summary"] or bun["title"],
+            descricao_completa=bun["text"][:4000] if bun.get("text") else None,
+            texto_bruto=bun["text"][:30000] if bun.get("text") else None,
             tipo_oportunidade="Fomento à pesquisa",
             area_tematica=extra_area,
             instituicao_financiadora="U.S. Department of Energy",
@@ -412,6 +431,8 @@ def collect_nsf_nqni(source_row: dict[str, Any], max_pages: int = 5, max_records
         titulo=bun["title"],
         subtitulo="nsf26-505",
         descricao_resumida=bun["summary"] or bun["title"],
+        descricao_completa=bun["text"][:4000] if bun.get("text") else None,
+        texto_bruto=bun["text"][:30000] if bun.get("text") else None,
         tipo_oportunidade="Fomento à pesquisa",
         modalidade="infrastructure",
         instituicao_financiadora="National Science Foundation",

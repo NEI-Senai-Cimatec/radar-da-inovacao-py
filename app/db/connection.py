@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import queue
 import sqlite3
 import threading
 from contextlib import contextmanager
@@ -66,26 +67,63 @@ class Database:
         self.database_url = (database_url if database_url is not None else settings["database_url"]) or ""
         self.is_postgres = bool(self.database_url.strip())
         self._lock = threading.RLock()
+        self._pg_pool: queue.LifoQueue[Any] = queue.LifoQueue(maxsize=4)
+
+    def _borrow_pg_conn(self) -> Any:
+        while True:
+            try:
+                conn = self._pg_pool.get_nowait()
+            except queue.Empty:
+                break
+            if not getattr(conn, "closed", False) and not getattr(conn, "broken", False):
+                return conn
+            try:
+                conn.close()
+            except Exception:
+                pass
+        return psycopg.connect(
+            self.database_url,
+            row_factory=dict_row,
+            connect_timeout=4,
+            prepare_threshold=None,
+        )
+
+    def _return_pg_conn(self, conn: Any) -> None:
+        if getattr(conn, "closed", False) or getattr(conn, "broken", False):
+            try:
+                conn.close()
+            except Exception:
+                pass
+            return
+        try:
+            self._pg_pool.put_nowait(conn)
+        except queue.Full:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
     @contextmanager
     def connect(self) -> Iterator[Any]:
         if self.is_postgres:
             if psycopg is None:
                 raise RuntimeError("psycopg não instalado para conexão PostgreSQL.")
-            conn = psycopg.connect(
-                self.database_url,
-                row_factory=dict_row,
-                connect_timeout=5,
-                prepare_threshold=None,
-            )
+            conn = self._borrow_pg_conn()
             try:
                 yield conn
                 conn.commit()
             except Exception:
-                conn.rollback()
+                try:
+                    conn.rollback()
+                except Exception:
+                    pass
+                try:
+                    conn.close()
+                except Exception:
+                    pass
                 raise
-            finally:
-                conn.close()
+            else:
+                self._return_pg_conn(conn)
         else:
             with self._lock:
                 if self.db_path and self.db_path != ":memory:":

@@ -6,6 +6,8 @@ import httpx
 
 from app.config import get_settings
 
+_SB_HTTP = httpx.Client(timeout=15.0, limits=httpx.Limits(max_keepalive_connections=10, max_connections=20))
+
 
 class SupabaseAuthClient:
     """Wrapper sobre API REST do Supabase com timeout e tradução de erros em PT-BR."""
@@ -32,13 +34,12 @@ class SupabaseAuthClient:
         if not self.is_configured:
             return {"success": False, "message": "Configuração do Supabase ausente."}
         try:
-            with httpx.Client(timeout=15.0) as client:
-                r = client.post(
-                    f"{self.url}/auth/v1/token",
-                    params={"grant_type": "password"},
-                    headers=self._headers(),
-                    json={"email": email, "password": password},
-                )
+            r = _SB_HTTP.post(
+                f"{self.url}/auth/v1/token",
+                params={"grant_type": "password"},
+                headers=self._headers(),
+                json={"email": email, "password": password},
+            )
         except Exception as exc:
             return {"success": False, "message": f"Erro ao conectar ao Supabase: {exc}"}
 
@@ -180,8 +181,7 @@ class SupabaseAuthClient:
         if not self.is_configured or not access_token:
             return None
         try:
-            with httpx.Client(timeout=12.0) as client:
-                r = client.get(f"{self.url}/auth/v1/user", headers=self._headers(access_token))
+            r = _SB_HTTP.get(f"{self.url}/auth/v1/user", headers=self._headers(access_token))
             if r.status_code == 200:
                 return r.json()
         except Exception:
@@ -209,23 +209,22 @@ class SupabaseAuthClient:
         if not self.is_configured or not access_token:
             return ""
         try:
-            with httpx.Client(timeout=10.0) as client:
-                if user_id:
-                    r = client.get(
-                        f"{self.url}/rest/v1/perfis",
-                        params={"id": f"eq.{user_id}", "select": "cargo"},
-                        headers=self._headers(access_token),
-                    )
-                    if r.status_code == 200 and r.json():
-                        return str(r.json()[0].get("cargo") or "")
-                if email:
-                    r = client.get(
-                        f"{self.url}/rest/v1/perfis",
-                        params={"email": f"eq.{email}", "select": "cargo"},
-                        headers=self._headers(access_token),
-                    )
-                    if r.status_code == 200 and r.json():
-                        return str(r.json()[0].get("cargo") or "")
+            if user_id:
+                r = _SB_HTTP.get(
+                    f"{self.url}/rest/v1/perfis",
+                    params={"id": f"eq.{user_id}", "select": "cargo"},
+                    headers=self._headers(access_token),
+                )
+                if r.status_code == 200 and r.json():
+                    return str(r.json()[0].get("cargo") or "")
+            if email:
+                r = _SB_HTTP.get(
+                    f"{self.url}/rest/v1/perfis",
+                    params={"email": f"eq.{email}", "select": "cargo"},
+                    headers=self._headers(access_token),
+                )
+                if r.status_code == 200 and r.json():
+                    return str(r.json()[0].get("cargo") or "")
         except Exception:
             pass
         return ""

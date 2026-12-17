@@ -20,7 +20,7 @@ from app.collectors.transport import (
     safe_request_page,
 )
 from app.domain.schedule import extract_submission_deadline_strict
-from app.domain.status import parse_date_safe, status_today
+from app.domain.status import clean_opportunity_text, parse_date_safe, status_today
 from app.domain.text_search import normalize_ws
 
 
@@ -93,8 +93,8 @@ def collect_cnpq(source_row: dict[str, Any], max_pages: int = 5, max_records: in
             entidade="CNPq",
             pais_origem="Brasil",
             titulo=c["titulo"],
-            descricao_resumida=full_txt[:700] or c["titulo"],
-            descricao_completa=full_txt[:4000],
+            descricao_resumida=clean_opportunity_text(full_txt, titulo=c["titulo"])[:700] or c["titulo"],
+            descricao_completa=clean_opportunity_text(full_txt)[:4000] or full_txt[:4000],
             instituicao_financiadora="Conselho Nacional de Desenvolvimento Científico e Tecnológico - CNPq",
             valor_financiado=parse_money_text(full_txt),
             data_limite=dl.isoformat() if dl else None,

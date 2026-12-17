@@ -542,10 +542,42 @@ def region_matches(pais: Any, region: str | None) -> bool:
     return True
 
 
-def objeto_financiamento_curto(descricao: Any, max_chars: int = 220) -> str:
+_RE_BROKEN_ATTR_FRAG = re.compile(
+    r'\b(?:a|span|div|i|button|img)\s+class=["\'][^"\']*["\']\s*/?>?',
+    re.IGNORECASE,
+)
+_RE_SHARE_NOISE = re.compile(
+    r"Compartilhe\s*:.*?(?:Copiar para [aá]rea de transfer[eê]ncia)|"
+    r"Compartilhe\s+por\s+(?:Facebook|Twitter|LinkedIn|WhatsApp|E-?mail)|"
+    r"Compartilhe\s*:",
+    re.IGNORECASE,
+)
+_RE_PLONE_NOISE = re.compile(
+    r"TODO\s*:\s*Fazer esta compara[çc][ãa]o de uma forma melhor|"
+    r"(?:Publicado|Atualizado)\s+em\s+\d{2}/\d{2}/\d{4}(?:\s+\d{1,2}h\d{2})?|"
+    r"link para Copiar para [aá]rea de transfer[eê]ncia",
+    re.IGNORECASE,
+)
+
+
+def clean_opportunity_text(descricao: Any, titulo: Any = "") -> str:
     txt = str(descricao or "")
     txt = re.sub(r"<[^>]+>", " ", txt)
+    txt = _RE_BROKEN_ATTR_FRAG.sub(" ", txt)
+    txt = re.sub(r"</?(?:a|span|div)\b", " ", txt, flags=re.IGNORECASE)
+    txt = _RE_SHARE_NOISE.sub(" ", txt)
+    txt = _RE_PLONE_NOISE.sub(" ", txt)
     txt = re.sub(r"\s+", " ", txt).strip()
+    tit = re.sub(r"\s+", " ", str(titulo or "")).strip()
+    if tit and txt.lower().startswith(tit.lower()):
+        rest = txt[len(tit):].lstrip(" :-–—|.,")
+        if len(rest) >= 25:
+            txt = rest
+    return txt
+
+
+def objeto_financiamento_curto(descricao: Any, max_chars: int = 220) -> str:
+    txt = clean_opportunity_text(descricao)
     if not txt or txt.lower() in {"na", "resumo não disponível.", "resumo não disponível", "resumo nao disponivel"}:
         return "Consulte o edital para o objeto de financiamento."
     if len(txt) > max_chars:

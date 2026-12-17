@@ -3,7 +3,7 @@ from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
 from app.domain.schedule import extract_labeled_events, extract_submission_deadline_strict, resolve_schedule
-from app.domain.status import STATUS_TZ, classify_tipo_oportunidade, derive_status_row, resolve_submission_status
+from app.domain.status import STATUS_TZ, classify_tipo_oportunidade, clean_opportunity_text, derive_status_row, resolve_submission_status
 
 TZ = ZoneInfo(STATUS_TZ.key)
 
@@ -30,3 +30,19 @@ def test_status_precedence():
     st, _ = derive_status_row({"titulo": "Edital permanente em fluxo contínuo"}, now=nw)
     assert st == "aberto"
     assert classify_tipo_oportunidade("edital", "Bolsas de doutorado sanduíche CAPES") == "Bolsas"
+
+
+def test_clean_opportunity_text_strips_govbr_plone_noise():
+    dirty = (
+        'Chamada Pública MCTI/CNPq/ANR N° 32/2026 Compartilhe: Compartilhe por Facebook '
+        'Compartilhe por Twitter link para Copiar para área de transferência '
+        'a class="toggle-social-links"> <span class="fas fa-share-alt"></span> </a '
+        'Publicado em 03/09/2026 08h00 TODO: Fazer esta comparação de uma forma melhor '
+        'Atualizado em 04/09/2026 11h26 Chamada Pública entre o CNPq e a ANR.'
+    )
+    cleaned = clean_opportunity_text(dirty, titulo="Chamada Pública MCTI/CNPq/ANR N° 32/2026")
+    assert "Compartilhe" not in cleaned
+    assert "toggle-social-links" not in cleaned
+    assert "TODO:" not in cleaned
+    assert "Publicado em" not in cleaned
+    assert cleaned == "Chamada Pública entre o CNPq e a ANR."

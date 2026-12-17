@@ -1,10 +1,12 @@
 """Conversão diária de moedas (EUR, USD, GBP, CAD -> BRL) com cache por data."""
 from __future__ import annotations
 
+import json
 import os
 import re
 import threading
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -39,7 +41,7 @@ def _today_brt_str() -> str:
     return datetime.now(_FX_TZ).strftime("%Y-%m-%d")
 
 
-def _fetch_awesomeapi(timeout: float = 3.0) -> dict[str, float] | None:
+def _fetch_awesomeapi(timeout: float = 1.5) -> dict[str, float] | None:
     url = "https://economia.awesomeapi.com.br/json/last/USD-BRL,EUR-BRL,GBP-BRL,CAD-BRL"
     with httpx.Client(timeout=timeout, trust_env=False) as client:
         resp = client.get(url, headers={"Accept": "application/json", "User-Agent": "RadarInovacao/12.0"})
@@ -63,7 +65,7 @@ def _fetch_awesomeapi(timeout: float = 3.0) -> dict[str, float] | None:
     return None
 
 
-def _fetch_frankfurter(timeout: float = 3.0) -> dict[str, float] | None:
+def _fetch_frankfurter(timeout: float = 1.5) -> dict[str, float] | None:
     url = "https://api.frankfurter.app/latest?base=BRL&symbols=USD,EUR,GBP,CAD"
     with httpx.Client(timeout=timeout, trust_env=False) as client:
         resp = client.get(url, headers={"Accept": "application/json", "User-Agent": "RadarInovacao/12.0"})
@@ -86,13 +88,29 @@ def _fetch_frankfurter(timeout: float = 3.0) -> dict[str, float] | None:
     return None
 
 
+def _fx_cache_file() -> Path:
+    return Path(__file__).resolve().parent.parent.parent / "logs" / "fx_cache.json"
+
+
 def get_fx_rates(force_refresh: bool = False) -> dict[str, Any]:
-    """Retorna taxas do dia em BRL (USD, EUR, GBP, CAD) com cache diário em memória."""
+    """Retorna taxas do dia em BRL (USD, EUR, GBP, CAD) com cache diário em memória e disco."""
     today_str = _today_brt_str()
     with _FX_LOCK:
         cached = _FX_CACHE.get("payload")
         if not force_refresh and cached is not None and _FX_CACHE.get("date") == today_str:
             return cached
+
+    cache_path = _fx_cache_file()
+    if not force_refresh and cache_path.exists():
+        try:
+            disk = json.loads(cache_path.read_text(encoding="utf-8"))
+            if isinstance(disk, dict) and disk.get("date") == today_str and isinstance(disk.get("rates"), dict):
+                with _FX_LOCK:
+                    _FX_CACHE["date"] = today_str
+                    _FX_CACHE["payload"] = disk
+                return disk
+        except Exception:
+            pass
 
     if os.getenv("RADAR_OFFLINE_FX", "").strip().lower() in {"1", "true", "yes"}:
         payload = {"date": today_str, "source": "fallback", "rates": dict(DEFAULT_FX_RATES)}
@@ -121,6 +139,11 @@ def get_fx_rates(force_refresh: bool = False) -> dict[str, Any]:
     with _FX_LOCK:
         _FX_CACHE["date"] = today_str
         _FX_CACHE["payload"] = payload
+    try:
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        cache_path.write_text(json.dumps(payload), encoding="utf-8")
+    except Exception:
+        pass
     return payload
 
 
