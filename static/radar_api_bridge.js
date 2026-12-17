@@ -72,8 +72,13 @@
     if (!resp.ok) {
       var errTxt = "";
       try {
-        var j = await resp.json();
-        errTxt = j.detail || j.message || "";
+        var rawTxt = await resp.text();
+        try {
+          var j = JSON.parse(rawTxt);
+          errTxt = j.detail || j.message || "";
+        } catch (_je) {
+          errTxt = rawTxt ? rawTxt.slice(0, 180) : "";
+        }
       } catch (_e) {
         errTxt = resp.statusText;
       }
@@ -1499,6 +1504,13 @@
         emit("radar_toast", { message: err.message });
       }
     });
+    document.addEventListener("change", async function (e) {
+      var sel = e.target.closest(".dev-role-sel");
+      if (sel) {
+        var r = await apiFetch("/api/dev/users/role", { method: "POST", body: JSON.stringify({ user_id: sel.getAttribute("data-uid"), cargo: sel.value }) });
+        emit("radar_toast", { message: r.message || "Cargo atualizado" });
+      }
+    });
     document.addEventListener("click", async function (e) {
       var editEvBtn = e.target.closest("[data-dev-edit-evento]");
       if (editEvBtn) {
@@ -1520,51 +1532,6 @@
         }
       }
     });
-    if (el("btn_dev_save_edital")) el("btn_dev_save_edital").addEventListener("click", async function () {
-      var btnSave = this;
-      var origHtml = btnSave.innerHTML;
-      var errBox = el("dev_ed_err");
-      if (errBox) { errBox.style.display = "none"; errBox.textContent = ""; }
-      btnSave.disabled = true;
-      btnSave.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Salvando...';
-      try {
-        var valRaw = String(el("dev_ed_valor").value || "").trim().replace(",", ".");
-        var res = await apiFetch("/api/dev/editais", {
-          method: "POST",
-          body: JSON.stringify({
-            id_registro: el("dev_ed_id").value || null,
-            titulo: el("dev_ed_titulo").value,
-            entidade: el("dev_ed_entidade").value,
-            tipo_oportunidade: el("dev_ed_tipo").value,
-            status_oficial: el("dev_ed_status").value,
-            pais_origem: el("dev_ed_pais").value,
-            localidade: el("dev_ed_localidade").value,
-            data_limite: el("dev_ed_fluxo").checked ? null : (el("dev_ed_data_limite").value || null),
-            fluxo_continuo: !!el("dev_ed_fluxo").checked,
-            link_detalhe: el("dev_ed_link").value,
-            valor_financiado: valRaw ? parseFloat(valRaw) : null,
-            moeda: el("dev_ed_moeda").value,
-            elegibilidade: el("dev_ed_elegibilidade").value,
-            area_tematica: el("dev_ed_area").value,
-            palavras_chave: el("dev_ed_kw").value,
-            descricao_resumida: el("dev_ed_descricao").value,
-            auto_adherence: !!el("dev_ed_auto_adherence").checked
-          })
-        });
-        bootstrap.Modal.getOrCreateInstance(el("modal_dev_edital")).hide();
-        emit("radar_toast", { message: "Edital salvo! Aderência: " + (res.campus || "A classificar") });
-        await refreshDevEditais();
-        syncPortalCacheAfterEdit();
-      } catch (err) {
-        var msg = (err && err.message) || "Erro ao salvar edital.";
-        if (errBox) { errBox.textContent = msg; errBox.style.display = "block"; }
-        emit("radar_toast", { message: msg });
-      } finally {
-        btnSave.disabled = false;
-        btnSave.innerHTML = origHtml;
-      }
-    });
-
     document.addEventListener("change", async function (e) {
       var sel = e.target.closest(".dev-role-sel");
       if (sel) {
@@ -1573,6 +1540,56 @@
       }
     });
     document.addEventListener("click", async function (e) {
+      var btnSave = e.target.closest("#btn_dev_save_edital");
+      if (btnSave) {
+        e.preventDefault();
+        var origHtml = btnSave.innerHTML;
+        var errBox = el("dev_ed_err");
+        if (errBox) { errBox.style.display = "none"; errBox.textContent = ""; }
+        btnSave.disabled = true;
+        btnSave.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Salvando...';
+        try {
+          var valRaw = String(el("dev_ed_valor").value || "").trim().replace(",", ".");
+          var parsedVal = valRaw ? parseFloat(valRaw) : null;
+          if (valRaw && !Number.isFinite(parsedVal)) {
+            throw new Error("Valor estimado inválido.");
+          }
+          var res = await apiFetch("/api/dev/editais", {
+            method: "POST",
+            body: JSON.stringify({
+              id_registro: el("dev_ed_id").value || null,
+              titulo: el("dev_ed_titulo").value,
+              entidade: el("dev_ed_entidade").value,
+              tipo_oportunidade: el("dev_ed_tipo").value,
+              status_oficial: el("dev_ed_status").value,
+              pais_origem: el("dev_ed_pais").value,
+              localidade: el("dev_ed_localidade").value,
+              data_limite: el("dev_ed_fluxo").checked ? null : (el("dev_ed_data_limite").value || null),
+              fluxo_continuo: !!el("dev_ed_fluxo").checked,
+              link_detalhe: el("dev_ed_link").value,
+              valor_financiado: parsedVal,
+              moeda: el("dev_ed_moeda").value,
+              elegibilidade: el("dev_ed_elegibilidade").value,
+              area_tematica: el("dev_ed_area").value,
+              palavras_chave: el("dev_ed_kw").value,
+              descricao_resumida: el("dev_ed_descricao").value,
+              auto_adherence: !!el("dev_ed_auto_adherence").checked
+            })
+          });
+          bootstrap.Modal.getOrCreateInstance(el("modal_dev_edital")).hide();
+          emit("radar_toast", { message: "Edital salvo! Aderência: " + (res.campus || "A classificar") });
+          await refreshDevEditais();
+          syncPortalCacheAfterEdit();
+        } catch (err) {
+          var msg = (err && err.message) || "Erro ao salvar edital.";
+          if (errBox) { errBox.textContent = msg; errBox.style.display = "block"; }
+          emit("radar_toast", { message: msg });
+        } finally {
+          btnSave.disabled = false;
+          btnSave.innerHTML = origHtml;
+        }
+        return;
+      }
       var sortTh = e.target.closest(".radar-sort-th");
       if (sortTh) {
         var tblId = sortTh.getAttribute("data-sort-table");

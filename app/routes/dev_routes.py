@@ -137,12 +137,12 @@ def save_dev_edital(body: EditalCRUDReq, user: dict[str, Any] = Depends(require_
         )
         if not str(val or "").strip()
     ]
-    if not body.fluxo_continuo and not str(body.data_limite or "").strip():
+    is_edit = bool(body.id_registro and body.id_registro.strip())
+    if not is_edit and not body.fluxo_continuo and not str(body.data_limite or "").strip() and body.status_oficial != "desconhecido":
         missing.append("Data-limite (ou Fluxo contínuo)")
     if missing:
         raise HTTPException(status_code=400, detail=f"Preencha os campos obrigatórios: {', '.join(missing)}.")
 
-    is_edit = bool(body.id_registro and body.id_registro.strip())
     rec_id = body.id_registro.strip() if is_edit else f"manual_{hashlib.md5((body.titulo + body.entidade + datetime.now().isoformat()).encode()).hexdigest()[:12]}"
     dl_val = None if body.fluxo_continuo else (body.data_limite.strip() if body.data_limite else None)
 
