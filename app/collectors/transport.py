@@ -336,29 +336,13 @@ def extract_candidate_links(html_text: str, base_url: str) -> list[dict[str, str
     return out
 
 
-def parse_money_text(text: str | None) -> float | None:
+def parse_money_text(text: str | None, pais_origem: str = "Brasil") -> float | None:
     if not text:
         return None
-    m = re.search(r"(?:R\$|US\$|€|EUR|USD|\$)\s*([0-9]{1,3}(?:[.,][0-9]{3})*(?:[.,][0-9]{2})?)(?:\s*(milh[oõ]es|million|bilh[oõ]es|billion|mil|M|B))?", str(text), re.IGNORECASE)
-    if not m:
-        return None
-    raw = m.group(1)
-    if "," in raw and "." in raw:
-        raw = raw.replace(".", "").replace(",", ".") if raw.rfind(",") > raw.rfind(".") else raw.replace(",", "")
-    elif "," in raw:
-        raw = raw.replace(",", ".") if len(raw.split(",")[-1]) <= 2 else raw.replace(",", "")
-    try:
-        val = float(raw)
-    except ValueError:
-        return None
-    mult = (m.group(2) or "").lower()
-    if mult.startswith(("milh", "mill")) or mult == "m":
-        val *= 1_000_000
-    elif mult.startswith(("bilh", "bill")) or mult == "b":
-        val *= 1_000_000_000
-    elif mult == "mil":
-        val *= 1_000
-    return val
+    from app.services.value_extractor import extract_explicit_funding_value
+
+    res = extract_explicit_funding_value({"texto_bruto": str(text), "pais_origem": pais_origem})
+    return float(res[0]) if res else None
 
 
 def extract_keywords_simple(text: str | None, max_kw: int = 8) -> str:

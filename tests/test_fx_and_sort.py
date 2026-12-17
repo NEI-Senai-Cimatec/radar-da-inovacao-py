@@ -108,3 +108,15 @@ def test_explicit_value_extractor_rejects_false_positives():
             "117121": [{"budgetYearMap": {"2026": "20000000"}, "minContribution": 5000000, "maxContribution": 20000000}]
         }
     }) == 20000000.0
+
+    # Não extrai valores de perdas/danos/custos macroeconômicos nem valores irreais (> 20B)
+    assert extract_explicit_funding_value({
+        "titulo": "Climate Resilience Call",
+        "descricao_completa": "Floods caused estimated economic losses of EUR 230 billion across the region.",
+        "pais_origem": "União Europeia",
+    }) is None
+    assert extract_explicit_funding_value({
+        "titulo": "Chamada Ambiental",
+        "texto_bruto": "As perdas estimadas em desastres somam R$ 50 bilhões anuais.",
+        "pais_origem": "Brasil",
+    }) is None

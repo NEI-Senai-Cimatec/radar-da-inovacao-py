@@ -35,9 +35,17 @@ _NEG_CTX_RE = re.compile(
     r"if\s+the\s+budget\s+exceeds|exceeds\s+[\$€£]|taxa\s+de\s+inscri[çc][ãa]o|"
     r"inscri[çc][ãa]o\s+no\s+valor|faturamento|receita\s+(?:bruta|operacional)|capital\s+social|"
     r"patrim[ôo]nio\s+l[íi]quido|annual\s+revenue|turnover|multa\s+de|penalty\s+of|"
-    r"porte\s+da\s+empresa|m[ée]dia\s+empresa\s+i+|strategic\s+plan|annual\s+budget\s+of\s+about)",
+    r"porte\s+da\s+empresa|m[ée]dia\s+empresa\s+i+|strategic\s+plan|annual\s+budget\s+of\s+about|"
+    r"perda(?:s)?|preju[ií]zo(?:s)?|dano(?:s)?|indeniza[çc][ãa]o|impacto\s+econ[oô]mico|"
+    r"custo\s+(?:de|dos|das|estimado|anual|social|global)|despesa(?:s)?|\bpib\b|\bgdp\b|"
+    r"tamanho\s+de\s+mercado|market\s+size|economic\s+loss(?:es)?|estimated\s+loss(?:es)?|"
+    r"annual\s+loss(?:es)?|loss(?:es)?\s+of|damage(?:s)?\s+of|cost\s+of|costs\s+of|"
+    r"disaster\s+loss|climate\s+loss|insurance\s+claim|san[çc][ãa]o)",
     re.IGNORECASE,
 )
+
+# Teto de sanidade para um único edital/chamada (evita valores macroeconômicos de trilhões/centenas de bilhões)
+_MAX_GRANT_VALUE = 20_000_000_000.0
 
 
 def _norm_currency(cur_tok: str, default_currency: str = "BRL") -> str:
@@ -147,8 +155,8 @@ def extract_explicit_funding_value(row: dict[str, Any]) -> tuple[float, str, str
             if mult == 1_000.0 and base_num >= 10_000:
                 mult = 1.0
             val = round(base_num * mult, 2)
-            # Evita números minúsculos sem multiplicador (ex.: taxas, itens numerados)
-            if val < 500:
+            # Evita números minúsculos sem multiplicador ou valores macroeconômicos irreais
+            if val < 500 or val >= _MAX_GRANT_VALUE:
                 continue
             start = max(0, m.start() - 120)
             end = min(len(text), m.end() + 90)
@@ -156,8 +164,8 @@ def extract_explicit_funding_value(row: dict[str, Any]) -> tuple[float, str, str
             if _NEG_CTX_RE.search(ctx):
                 continue
             has_pos = bool(_POS_CTX_RE.search(ctx))
-            # Em texto_bruto, exige contexto financeiro explícito
-            if _fname == "texto_bruto" and not has_pos:
+            # Em descricao_completa e texto_bruto, exige contexto financeiro explícito de fomento
+            if _fname in {"descricao_completa", "texto_bruto"} and not has_pos:
                 continue
             # Prioridade: contexto positivo > campo mais nobre > maior valor explícito
             score = (100 if has_pos else 0) + (30 - f_idx * 8)
