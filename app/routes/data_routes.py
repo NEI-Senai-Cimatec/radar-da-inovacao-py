@@ -63,6 +63,7 @@ def _serialize_table_row(row: dict[str, Any], tracked_ids: set[str]) -> dict[str
         "entidade": row.get("entidade_std") or row.get("entidade") or "",
         "tipo_oportunidade": row.get("tipo_oportunidade") or "",
         "abrangencia": row.get("abrangencia_display") or "",
+        "abrangencia_nivel": row.get("abrangencia_nivel") or "Brasil",
         "categoria_pesquisa": row.get("categoria_pesquisa") or "",
         "data_limite": row.get("data_limite") or "",
         "data_limite_fmt": format_date_ddmmyyyy(row.get("data_limite")),
@@ -79,6 +80,7 @@ def _serialize_table_row(row: dict[str, Any], tracked_ids: set[str]) -> dict[str
         "objeto_curto": objeto_financiamento_curto(row.get("objeto_display") or row.get("descricao_resumida")),
         "is_tracked": str(row.get("id_registro")) in tracked_ids,
         "link_url": row.get("link_detalhe") or row.get("link_origem") or "",
+        "search_text": row.get("_search_text") or "",
     }
 
 
@@ -122,6 +124,8 @@ def bootstrap(user: dict[str, Any] = Depends(require_user)) -> dict[str, Any]:
         "categories": snap["user_categories"],
         "criteria_rows": build_criteria_rows(),
         "fx": get_fx_rates(),
+        "unit_metas": {u: build_unit_meta_payload(u) for u in ECO_ORDER},
+        "all_opportunities": [_serialize_table_row(r, snap["tracked_ids"]) for r in opps],
     }
 
 

@@ -20,6 +20,8 @@
     lastUnitRows: [],
     devEditais: [],
     devEventos: [],
+    allOpportunities: [],
+    unitMetas: {},
     collectSources: [],
     oppAbort: null,
     unitAbort: null,
@@ -380,7 +382,223 @@
     box.innerHTML = '<table class="table table-hover align-middle"><thead>' + thead + "</thead><tbody>" + body + "</tbody></table>";
   }
 
+  function normText(s) {
+    return String(s || "")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function tokenizeBoolQuery(q) {
+    var tokens = [];
+    var re = /"([^"]+)"|\(|\)|\S+/g;
+    var m;
+    while ((m = re.exec(q)) !== null) {
+      if (m[1] !== undefined) tokens.push({ t: "PHRASE", v: normText(m[1]) });
+      else if (m[0] === "(" || m[0] === ")") tokens.push({ t: m[0], v: m[0] });
+      else {
+        var up = m[0].toUpperCase();
+        if (up === "AND" || up === "OR" || up === "NOT") tokens.push({ t: up, v: up });
+        else tokens.push({ t: "TERM", v: normText(m[0]) });
+      }
+    }
+    return tokens;
+  }
+
+  function evalBoolQuery(query, hay) {
+    var toks = tokenizeBoolQuery(query);
+    if (!toks.length) return true;
+    var pos = 0;
+    function peek() { return toks[pos]; }
+    function parseOr() {
+      var left = parseAnd();
+      while (peek() && peek().t === "OR") {
+        pos++;
+        var right = parseAnd();
+        left = left || right;
+      }
+      return left;
+    }
+    function parseAnd() {
+      var left = parseNot();
+      while (peek() && peek().t !== ")" && peek().t !== "OR") {
+        if (peek().t === "AND") pos++;
+        var right = parseNot();
+        left = left && right;
+      }
+      return left;
+    }
+    function parseNot() {
+      if (peek() && peek().t === "NOT") {
+        pos++;
+        return !parseNot();
+      }
+      return parsePrimary();
+    }
+    function parsePrimary() {
+      var tk = peek();
+      if (!tk) return true;
+      if (tk.t === "(") {
+        pos++;
+        var val = parseOr();
+        if (peek() && peek().t === ")") pos++;
+        return val;
+      }
+      pos++;
+      if (!tk.v) return true;
+      return hay.indexOf(tk.v) !== -1;
+    }
+    return parseOr();
+  }
+
+  function filterOpportunitiesLocal(allRows, params) {
+    var rows = allRows.slice();
+    var q = String(params.search_query || "").trim();
+    if (q) {
+      rows = rows.filter(function (r) {
+        var hay = r.search_text || normText((r.titulo || "") + " " + (r.entidade || "") + " " + (r.objeto_curto || ""));
+        return evalBoolQuery(q, hay);
+      });
+    }
+    var campus = String(params.filter_campus || "").trim();
+    if (campus) {
+      var cKey = campus === "Sede e Park" ? "Park" : campus;
+      rows = rows.filter(function (r) { return (r.eco_units || []).indexOf(cKey) !== -1; });
+    }
+    var funder = String(params.filter_funder || "").trim();
+    if (funder) {
+      rows = rows.filter(function (r) { return (r.entidade || "") === funder; });
+    }
+    var status = String(params.filter_status || "").trim();
+    if (status === "aberto") {
+      rows = rows.filter(function (r) { return r.derived_status === "aberto" || r.derived_status === "encerrando"; });
+    } else if (status) {
+      rows = rows.filter(function (r) { return r.derived_status === status; });
+    }
+    var tipo = String(params.filter_type || "").trim();
+    if (tipo) {
+      rows = rows.filter(function (r) { return (r.tipo_oportunidade || "") === tipo; });
+    }
+    var catPesq = String(params.filter_cat_pesq || "").trim();
+    if (catPesq) {
+      rows = rows.filter(function (r) { return (r.categoria_pesquisa || "") === catPesq; });
+    }
+    var reg = String(params.region_filter || "").trim();
+    if (reg === "BA") {
+      rows = rows.filter(function (r) { return r.abrangencia_nivel === "Bahia"; });
+    } else if (reg === "BR") {
+      rows = rows.filter(function (r) { return r.abrangencia_nivel === "Bahia" || r.abrangencia_nivel === "Brasil"; });
+    } else if (reg === "INT") {
+      rows = rows.filter(function (r) { return r.abrangencia_nivel === "Internacional"; });
+    }
+    var pm = String(params.filter_period_month || "todos");
+    var py = String(params.filter_period_year || "todos");
+    if (pm !== "todos" || py !== "todos") {
+      rows = rows.filter(function (r) {
+        var dl = String(r.data_limite || "");
+        if (!/^\d{4}-\d{2}-\d{2}/.test(dl)) return false;
+        if (py !== "todos" && dl.slice(0, 4) !== py) return false;
+        if (pm !== "todos" && dl.slice(5, 7) !== pm) return false;
+        return true;
+      });
+    }
+    if (params.only_tracked) {
+      rows = rows.filter(function (r) { return !!r.is_tracked; });
+    }
+    var adv = params.adv_payload;
+    if (adv) {
+      var criteria = adv.rows || [];
+      if (criteria.length) {
+        rows = rows.filter(function (r) {
+          var res = null;
+          for (var i = 0; i < criteria.length; i++) {
+            var cr = criteria[i];
+            var vals = String(cr.terms || cr.val || "").split(",").map(function (v) { return normText(v); }).filter(Boolean);
+            if (!vals.length) continue;
+            var fld = cr.field || "todos";
+            var hay = fld === "titulo" ? normText(r.titulo)
+              : (fld === "entidade" ? normText(r.entidade)
+              : (fld === "resumo" ? normText(r.objeto_curto)
+              : (r.search_text || normText(r.titulo + " " + r.objeto_curto))));
+            var matched = vals.some(function (v) { return hay.indexOf(v) !== -1; });
+            if (res === null) res = matched;
+            else if (String(cr.op || "E").toUpperCase() === "OU") res = res || matched;
+            else res = res && matched;
+          }
+          return res === null || res;
+        });
+      }
+      var prazo = String(adv.prazo || "");
+      var todayStr = new Date().toISOString().slice(0, 10);
+      if (prazo === "15" || prazo === "30" || prazo === "60") {
+        var limDays = parseInt(prazo, 10);
+        var nowMs = new Date(todayStr + "T00:00:00Z").getTime();
+        rows = rows.filter(function (r) {
+          var dl = String(r.data_limite || "");
+          if (!/^\d{4}-\d{2}-\d{2}/.test(dl)) return false;
+          var dMs = new Date(dl.slice(0, 10) + "T00:00:00Z").getTime();
+          var diff = Math.round((dMs - nowMs) / 86400000);
+          return diff >= 0 && diff <= limDays;
+        });
+      } else if (prazo === "per" && (adv.de || adv.ate)) {
+        rows = rows.filter(function (r) {
+          var dl = String(r.data_limite || "").slice(0, 10);
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(dl)) return false;
+          if (adv.de && dl < adv.de) return false;
+          if (adv.ate && dl > adv.ate) return false;
+          return true;
+        });
+      }
+    }
+    return rows;
+  }
+
+  function computeOppKpisLocal(rows, allRows) {
+    var abertas = 0, urgentes = 0, sumBrl = 0;
+    var funders = {};
+    for (var i = 0; i < rows.length; i++) {
+      var r = rows[i];
+      if (r.derived_status === "aberto" || r.derived_status === "encerrando") abertas++;
+      if (r.band === "u") urgentes++;
+      if (r.entidade) funders[r.entidade] = true;
+      var v = Number(r.valor_brl);
+      if (Number.isFinite(v) && v > 0) sumBrl += v;
+    }
+    var trackedCnt = 0;
+    for (var j = 0; j < allRows.length; j++) {
+      if (allRows[j].is_tracked) trackedCnt++;
+    }
+    return {
+      total: rows.length,
+      abertas: abertas,
+      valor_total_brl: Math.round(sumBrl * 100) / 100,
+      valor_total_display: formatBrlFallback(sumBrl),
+      urgentes: urgentes,
+      financiadores: Object.keys(funders).length,
+      acompanhadas: trackedCnt
+    };
+  }
+
   async function refreshOpportunities(recordHistory) {
+    var payload = collectFilterPayload(recordHistory);
+    if (STATE.allOpportunities && STATE.allOpportunities.length) {
+      var localRows = filterOpportunitiesLocal(STATE.allOpportunities, payload);
+      var localKpis = computeOppKpisLocal(localRows, STATE.allOpportunities);
+      STATE.lastRows = localRows;
+      renderOppKpis(localKpis, STATE.lastRows);
+      renderOppTable("results_table", STATE.lastRows, false);
+      var tbLocal = el("v12_btn_track_toggle");
+      if (tbLocal) {
+        tbLocal.textContent = (STATE.onlyTracked ? "★ Acompanhadas (" : "☆ Acompanhar (") + localKpis.acompanhadas + ")";
+        tbLocal.classList.toggle("on", STATE.onlyTracked);
+      }
+      if (recordHistory && payload.search_query && payload.search_query.trim()) {
+        apiFetch("/api/opportunities/query", { method: "POST", body: JSON.stringify(payload) }).catch(function () {});
+      }
+      return;
+    }
     if (STATE.oppAbort) {
       try { STATE.oppAbort.abort(); } catch (_e) {}
     }
@@ -392,7 +610,7 @@
       var data = await apiFetch("/api/opportunities/query", {
         method: "POST",
         signal: ctrl ? ctrl.signal : undefined,
-        body: JSON.stringify(collectFilterPayload(recordHistory))
+        body: JSON.stringify(payload)
       });
       if (seq !== STATE.oppSeq) return;
       STATE.lastRows = data.rows || [];
@@ -411,8 +629,49 @@
     }
   }
 
+  function renderUnitViewContent(unitRows, meta) {
+    STATE.lastUnitRows = unitRows || [];
+    var m = meta || {};
+    if (el("v12_unit_banner_ui")) {
+      el("v12_unit_banner_ui").innerHTML =
+        '<div class="cbanner" style="border-left:5px solid ' + esc(m.tone || "#0047B6") + ';display:flex;align-items:center;gap:14px;background:#f8fafc;padding:14px;border-radius:10px">' +
+        '<img src="/static/' + esc(m.logo || "") + '" alt="' + esc(m.full || "") + '" style="height:46px;width:auto" onerror="this.style.display=\'none\'"/>' +
+        '<div><h3 style="margin:0;color:#0b2a5b;font-weight:800">' + esc(m.full || "") + '</h3>' +
+        '<div class="small text-muted">' + esc(STATE.lastUnitRows.length) + " oportunidade(s) aderente(s)</div></div></div>";
+    }
+    if (el("v12_unit_eixo_label_ui")) el("v12_unit_eixo_label_ui").textContent = m.eixo_label || "Eixo temático";
+    if (el("v12_unit_table_title_ui")) el("v12_unit_table_title_ui").textContent = m.table_title || "Oportunidades da Unidade";
+    if (el("cEixoDL")) {
+      el("cEixoDL").innerHTML = (m.eixos || []).map(function (e) { return '<option value="' + esc(e) + '"></option>'; }).join("");
+    }
+    renderOppTable("v12_unit_table", STATE.lastUnitRows, true);
+  }
+
   async function refreshUnitView() {
     syncUniversidadeSubtabs();
+    if (STATE.allOpportunities && STATE.allOpportunities.length && STATE.unitMetas && STATE.unitMetas[STATE.activeUnit]) {
+      var baseParams = collectFilterPayload(false);
+      var rows = filterOpportunitiesLocal(STATE.allOpportunities, baseParams).filter(function (r) {
+        return (r.eco_units || []).indexOf(STATE.activeUnit) !== -1;
+      });
+      var lvl = el("v12_unit_level") ? el("v12_unit_level").value : "ms";
+      if (lvl === "ms") {
+        rows = rows.filter(function (r) {
+          return r.aderencia_nivel === "Média" || r.aderencia_nivel === "Alta" || r.aderencia_nivel === "Muito alta";
+        });
+      } else if (lvl) {
+        rows = rows.filter(function (r) { return r.aderencia_nivel === lvl; });
+      }
+      var eixoClean = normText(el("v12_unit_eixo") ? el("v12_unit_eixo").value : "");
+      if (eixoClean) {
+        rows = rows.filter(function (r) {
+          var hay = r.search_text || normText(r.titulo + " " + r.objeto_curto);
+          return hay.indexOf(eixoClean) !== -1;
+        });
+      }
+      renderUnitViewContent(rows, STATE.unitMetas[STATE.activeUnit]);
+      return;
+    }
     if (STATE.unitAbort) {
       try { STATE.unitAbort.abort(); } catch (_e) {}
     }
@@ -432,21 +691,7 @@
         body: JSON.stringify(payload)
       });
       if (seq !== STATE.unitSeq) return;
-      STATE.lastUnitRows = data.rows || [];
-      var m = data.meta || {};
-      if (el("v12_unit_banner_ui")) {
-        el("v12_unit_banner_ui").innerHTML =
-          '<div class="cbanner" style="border-left:5px solid ' + esc(m.tone || "#0047B6") + ';display:flex;align-items:center;gap:14px;background:#f8fafc;padding:14px;border-radius:10px">' +
-          '<img src="/static/' + esc(m.logo || "") + '" alt="' + esc(m.full || "") + '" style="height:46px;width:auto" onerror="this.style.display=\'none\'"/>' +
-          '<div><h3 style="margin:0;color:#0b2a5b;font-weight:800">' + esc(m.full || "") + '</h3>' +
-          '<div class="small text-muted">' + esc(data.count) + " oportunidade(s) aderente(s)</div></div></div>";
-      }
-      if (el("v12_unit_eixo_label_ui")) el("v12_unit_eixo_label_ui").textContent = m.eixo_label || "Eixo temático";
-      if (el("v12_unit_table_title_ui")) el("v12_unit_table_title_ui").textContent = m.table_title || "Oportunidades da Unidade";
-      if (el("cEixoDL")) {
-        el("cEixoDL").innerHTML = (m.eixos || []).map(function (e) { return '<option value="' + esc(e) + '"></option>'; }).join("");
-      }
-      renderOppTable("v12_unit_table", STATE.lastUnitRows, true);
+      renderUnitViewContent(data.rows || [], data.meta || {});
     } catch (err) {
       if (err && err.name === "AbortError") return;
       if (window.radarToast) window.radarToast((err && err.message) || "Erro ao carregar unidade");
@@ -651,6 +896,8 @@
     try {
       var boot = await apiFetch("/api/bootstrap");
       STATE.bootstrap = boot;
+      STATE.allOpportunities = boot.all_opportunities || [];
+      STATE.unitMetas = boot.unit_metas || {};
       renderUserBadge(boot.user);
       emit("radar_set_rbac", {
         is_dev_diretoria: !!boot.user.is_dev_diretoria,
@@ -844,6 +1091,9 @@
         }
         if (name === "v12_toggle_star" && value && value.id) {
           var tr = await apiFetch("/api/track/" + encodeURIComponent(value.id), { method: "POST" });
+          (STATE.allOpportunities || []).forEach(function (item) {
+            if (String(item.id_registro) === String(value.id)) item.is_tracked = !!tr.tracked;
+          });
           emit("radar_toast", { message: tr.tracked ? "Edital adicionado aos acompanhados" : "Edital removido dos acompanhados" });
           if (STATE.main === "op") await refreshOpportunities(false);
           var det2 = await apiFetch("/api/detail/" + encodeURIComponent(value.id));
