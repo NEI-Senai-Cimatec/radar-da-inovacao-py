@@ -15,33 +15,52 @@
 <!-- Painel Unidade do Ecossistema -->
 <div class="pane" id="p-campus">
   <div id="v12_unit_banner_ui"></div>
-  <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:14px">
-    <div>
-      <label for="v12_unit_eixo" class="fl" id="v12_unit_eixo_label_ui">Eixo temático</label>
-      <input id="v12_unit_eixo" class="inp form-control" list="cEixoDL" placeholder="Todos os eixos (digite ou escolha)" />
-      <datalist id="cEixoDL"></datalist>
-    </div>
-    <div>
-      <label for="v12_unit_level" class="fl">Nível de Aderência</label>
-      <select id="v12_unit_level" class="form-select">
-        <option value="ms" selected>Média ou superior</option>
-        <option value="">Todos os níveis</option>
-        <option value="Muito alta">Muito alta</option>
-        <option value="Alta">Alta</option>
-        <option value="Média">Média</option>
-        <option value="Baixa">Baixa</option>
-      </select>
-    </div>
+
+  <div id="v12_univ_subtabs" class="univ-subtabs" style="display:none">
+    <button type="button" class="on" data-univ-sub="opps"><i class="fa-solid fa-list-check"></i>Oportunidades</button>
+    <button type="button" data-univ-sub="congressos"><i class="fa-solid fa-calendar-days"></i>Eventos e Congressos</button>
   </div>
-  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin:16px 0 8px">
-    <h3 style="margin:0;color:#0b2a5b;font-size:16px;font-weight:700" id="v12_unit_table_title_ui">Oportunidades da Unidade</h3>
-    <div style="display:flex;gap:6px;align-items:center">
-      <span style="font-weight:700;color:#4b5563;font-size:11.5px;text-transform:uppercase">Exportar</span>
-      <button id="v12_exp_unit_csv" type="button" class="b sm"><i class="fa-solid fa-file-csv"></i> CSV</button>
-      <button id="v12_exp_unit_pdf" type="button" class="b sm"><i class="fa-solid fa-file-pdf"></i> PDF</button>
-      <button id="v12_exp_unit_doc" type="button" class="b sm"><i class="fa-solid fa-file-word"></i> Word</button>
+
+  <div id="v12_unit_opps_panel">
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:14px">
+      <div>
+        <label for="v12_unit_eixo" class="fl" id="v12_unit_eixo_label_ui">Eixo temático</label>
+        <input id="v12_unit_eixo" class="inp form-control" list="cEixoDL" placeholder="Todos os eixos (digite ou escolha)" />
+        <datalist id="cEixoDL"></datalist>
+      </div>
+      <div>
+        <label for="v12_unit_level" class="fl">Nível de Aderência</label>
+        <select id="v12_unit_level" class="form-select">
+          <option value="ms" selected>Média ou superior</option>
+          <option value="">Todos os níveis</option>
+          <option value="Muito alta">Muito alta</option>
+          <option value="Alta">Alta</option>
+          <option value="Média">Média</option>
+          <option value="Baixa">Baixa</option>
+        </select>
+      </div>
     </div>
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin:16px 0 8px">
+      <h3 style="margin:0;color:#0b2a5b;font-size:16px;font-weight:700" id="v12_unit_table_title_ui">Oportunidades da Unidade</h3>
+      <div style="display:flex;gap:6px;align-items:center">
+        <span style="font-weight:700;color:#4b5563;font-size:11.5px;text-transform:uppercase">Exportar</span>
+        <button id="v12_exp_unit_csv" type="button" class="b sm"><i class="fa-solid fa-file-csv"></i> CSV</button>
+        <button id="v12_exp_unit_pdf" type="button" class="b sm"><i class="fa-solid fa-file-pdf"></i> PDF</button>
+        <button id="v12_exp_unit_doc" type="button" class="b sm"><i class="fa-solid fa-file-word"></i> Word</button>
+      </div>
+    </div>
+    <div id="v12_unit_table" class="radar-table-wrap"></div>
+    <div id="v12_unit_empty_note_ui"></div>
   </div>
-  <div id="v12_unit_table" class="radar-table-wrap"></div>
-  <div id="v12_unit_empty_note_ui"></div>
+
+  <div id="v12_unit_congressos_panel" style="display:none;margin-top:14px">
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin:6px 0 12px">
+      <div>
+        <h3 style="margin:0;color:#0b2a5b;font-size:16px;font-weight:700">Lista de Congressos · Universidade SENAI CIMATEC</h3>
+        <div class="small text-muted">Eventos acadêmicos e científicos de referência para submissão de trabalhos e participação institucional.</div>
+      </div>
+      <input id="v12_congressos_search" type="text" class="form-control" style="max-width:280px" placeholder="Filtrar congressos..." />
+    </div>
+    <div id="v12_congressos_table" class="radar-table-wrap"></div>
+  </div>
 </div>

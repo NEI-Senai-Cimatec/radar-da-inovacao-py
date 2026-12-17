@@ -97,12 +97,12 @@ def export_table(body: ExportTableReq, user: dict[str, Any] = Depends(require_us
         return Response(
             export_xlsx_bytes(rows),
             media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            headers={"Content-Disposition": 'attachment; filename="radar_oportunidades.xlsx"'},
+            headers={"Content-Disposition": 'attachment; filename="qfunding_oportunidades.xlsx"'},
         )
     return Response(
         export_csv_bytes(rows),
         media_type="text/csv; charset=utf-8",
-        headers={"Content-Disposition": 'attachment; filename="radar_oportunidades.csv"'},
+        headers={"Content-Disposition": 'attachment; filename="qfunding_oportunidades.csv"'},
     )
 
 

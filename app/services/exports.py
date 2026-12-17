@@ -237,7 +237,7 @@ def generate_pdf_report(report_data: dict[str, Any], output_pdf: str | Path, tem
             c.rect(0, h_pt - 70, w_pt, 70, fill=1, stroke=0)
             c.setFillColorRGB(1, 1, 1)
             c.setFont("Helvetica-Bold", 14)
-            c.drawString(42, h_pt - 42, "RADAR DA INOVAÇÃO · NEI / SENAI CIMATEC")
+            c.drawString(42, h_pt - 42, "QFUNDING · NEI / SENAI CIMATEC")
 
         c.setFillColorRGB(0.06, 0.14, 0.30)
         c.setFont("Helvetica-Bold", 13)

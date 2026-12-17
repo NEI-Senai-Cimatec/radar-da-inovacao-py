@@ -10,7 +10,7 @@ from pydantic import BaseModel
 
 from app.auth.rbac import canonical_role, get_user_permissions, log_user_access, remove_user_permission, set_user_permission
 from app.auth.supabase_client import SupabaseAuthClient
-from app.db import delete_opportunity_by_id, get_db, upsert_opportunities
+from app.db import delete_evento, delete_opportunity_by_id, get_db, list_eventos, upsert_evento, upsert_opportunities
 from app.domain.adherence import derive_campus_from_levels, ensure_nucleus_levels
 from app.domain.status import format_date_ddmmyyyy, status_display_label
 from app.domain.text_search import normalize_text
@@ -199,4 +199,57 @@ def delete_dev_edital(id_registro: str, user: dict[str, Any] = Depends(require_d
         raise HTTPException(status_code=404, detail="Edital não encontrado.")
     log_user_access(db, user, "EXCLUIR_EDITAL", id_registro)
     invalidate_portfolio_cache()
+    return {"success": True}
+
+
+class DevEventoReq(BaseModel):
+    id: int | None = None
+    nome: str
+    sigla: str = ""
+    area: str = ""
+    data_evento: str = ""
+    prazo_submissao: str = ""
+    local_evento: str = ""
+    url: str = ""
+    descricao: str = ""
+
+
+@router.get("/eventos")
+def list_dev_eventos(user: dict[str, Any] = Depends(require_developer)) -> dict[str, Any]:
+    return {"items": list_eventos(get_db())}
+
+
+@router.post("/eventos")
+def save_dev_evento(body: DevEventoReq, user: dict[str, Any] = Depends(require_developer)) -> dict[str, Any]:
+    nome = body.nome.strip()
+    if not nome:
+        raise HTTPException(status_code=400, detail="Informe o nome do evento/congresso.")
+    db = get_db()
+    is_edit = bool(body.id)
+    ev_id = upsert_evento(
+        db,
+        {
+            "id": body.id,
+            "nome": nome,
+            "sigla": body.sigla,
+            "area": body.area,
+            "data_evento": body.data_evento,
+            "prazo_submissao": body.prazo_submissao,
+            "local_evento": body.local_evento,
+            "url": body.url,
+            "descricao": body.descricao,
+            "criado_por": user.get("email"),
+        },
+    )
+    log_user_access(db, user, "EDITAR_EVENTO" if is_edit else "ADICIONAR_EVENTO", f"{nome} (id={ev_id})")
+    return {"success": True, "id": ev_id}
+
+
+@router.delete("/eventos/{evento_id}")
+def delete_dev_evento(evento_id: int, user: dict[str, Any] = Depends(require_developer)) -> dict[str, Any]:
+    db = get_db()
+    ok = delete_evento(db, evento_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Evento não encontrado.")
+    log_user_access(db, user, "EXCLUIR_EVENTO", str(evento_id))
     return {"success": True}

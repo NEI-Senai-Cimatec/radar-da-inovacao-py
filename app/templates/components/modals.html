@@ -124,3 +124,29 @@
     </div>
   </div>
 </div>
+
+<!-- Modal: CRUD de Eventos / Congressos (Desenvolvedor) -->
+<div class="modal fade" id="modal_dev_evento" tabindex="-1">
+  <div class="modal-dialog modal-lg">
+    <div class="modal-content">
+      <div class="modal-header"><h5 id="dev_ev_modal_title" class="modal-title">Adicionar Evento / Congresso</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+      <div class="modal-body">
+        <input id="dev_ev_id" type="hidden" value="" />
+        <div class="dev-edital-form">
+          <div style="grid-column:1/3"><label class="form-label">Nome do Evento / Congresso *</label><input id="dev_ev_nome" type="text" class="form-control" placeholder="Ex.: Congresso Brasileiro de Engenharia..." /></div>
+          <div><label class="form-label">Sigla</label><input id="dev_ev_sigla" type="text" class="form-control" placeholder="Ex.: COBENGE" /></div>
+          <div><label class="form-label">Área Temática</label><input id="dev_ev_area" type="text" class="form-control" placeholder="Ex.: Energia, IA, Robótica..." /></div>
+          <div><label class="form-label">Data / Período do Evento</label><input id="dev_ev_data" type="text" class="form-control" placeholder="Ex.: 15 a 18/10/2026" /></div>
+          <div><label class="form-label">Prazo de Submissão</label><input id="dev_ev_prazo" type="text" class="form-control" placeholder="Ex.: 30/06/2026" /></div>
+          <div><label class="form-label">Local</label><input id="dev_ev_local" type="text" class="form-control" placeholder="Ex.: Salvador/BA ou Online" /></div>
+          <div><label class="form-label">Link Oficial</label><input id="dev_ev_url" type="url" class="form-control" placeholder="https://..." /></div>
+          <div style="grid-column:1/3"><label class="form-label">Descrição / Observações</label><textarea id="dev_ev_descricao" rows="3" class="form-control"></textarea></div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
+        <button id="btn_dev_save_evento" type="button" class="b p"><i class="fa-solid fa-check"></i> Salvar evento</button>
+      </div>
+    </div>
+  </div>
+</div>

@@ -24,8 +24,10 @@ def test_nucleus_adherence_and_radar():
     scored = compute_adherence_scores(enriched)
     assert scored[0]["score_aderencia"] >= 30
     assert "Digital" in scored[0]["eco_units"]
+    assert "QuIIN" in scored[0]["eco_units"]
 
     svg = build_svg_radar_html(scored)
     assert "<svg" in svg
     assert 'data-open-id="t1"' in svg
-    assert len(ECO_ORDER) == 7
+    assert len(ECO_ORDER) == 8
+    assert ECO_ORDER[0] == "QuIIN"

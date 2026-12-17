@@ -117,6 +117,7 @@
     <li class="nav-item"><button type="button" class="nav-link" data-dev-tab="auditoria">Auditoria de Permissões</button></li>
     <li class="nav-item"><button type="button" class="nav-link" data-dev-tab="local">Fallback Local (SQLite)</button></li>
     <li class="nav-item"><button type="button" class="nav-link" data-dev-tab="editais">Gerenciar Editais</button></li>
+    <li class="nav-item"><button type="button" class="nav-link" data-dev-tab="eventos">Eventos / Congressos</button></li>
   </ul>
 
   <div id="dev_pane_acessos" class="dev-subpane">
@@ -178,5 +179,16 @@
       <button id="btn_dev_open_add_edital" type="button" class="b p"><i class="fa-solid fa-plus"></i> Adicionar Edital Manual</button>
     </div>
     <div id="dev_editais_table" class="radar-table-wrap"></div>
+  </div>
+
+  <div id="dev_pane_eventos" class="dev-subpane" style="display:none">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:1rem;margin-bottom:1rem;flex-wrap:wrap;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:12px 16px">
+      <div>
+        <h6 style="margin:0;color:#0b2a5b;font-weight:700"><i class="fa-solid fa-calendar-days"></i> Cadastro, Edição e Exclusão de Eventos e Congressos</h6>
+        <p style="margin:4px 0 0;color:#64748b;font-size:0.85rem">Os eventos cadastrados aqui são exibidos automaticamente na sub-aba Eventos e Congressos da Universidade SENAI CIMATEC.</p>
+      </div>
+      <button id="btn_dev_open_add_evento" type="button" class="b p"><i class="fa-solid fa-plus"></i> Adicionar Evento</button>
+    </div>
+    <div id="dev_eventos_table" class="radar-table-wrap"></div>
   </div>
 </div>

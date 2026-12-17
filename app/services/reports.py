@@ -301,7 +301,7 @@ def generate_v12_bulletin(
             )
         html_parts.append(f'<div class="bgrp">{u_icon}{html_escape(u_name)}</div>{"".join(cards_html)}')
 
-    note_html = f'<div class="note">{html_escape(note)} Ideias de projeto e consórcio geradas por regra, para discussão com os núcleos. Fonte: Radar da Inovação, NEI/SENAI CIMATEC.</div>'
+    note_html = f'<div class="note">{html_escape(note)} Ideias de projeto e consórcio geradas por regra, para discussão com os núcleos. Fonte: Qfunding, NEI/SENAI CIMATEC.</div>'
     return {
         "title": tit,
         "count": len(sel),

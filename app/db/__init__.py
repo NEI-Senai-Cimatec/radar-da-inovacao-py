@@ -21,6 +21,9 @@ from app.db.repository import (
     get_block_rate,
     get_ai_provider_usage,
     get_collection_throughput,
+    list_eventos,
+    upsert_evento,
+    delete_evento,
 )
 
 __all__ = [
@@ -47,4 +50,7 @@ __all__ = [
     "get_block_rate",
     "get_ai_provider_usage",
     "get_collection_throughput",
+    "list_eventos",
+    "upsert_evento",
+    "delete_evento",
 ]

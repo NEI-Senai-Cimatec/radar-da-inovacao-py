@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from app.auth.rbac import log_user_access
-from app.db import delete_tracked_opportunity, get_db, save_search_record, track_opportunity
+from app.db import delete_tracked_opportunity, get_db, list_eventos, save_search_record, track_opportunity
 from app.domain.status import (
     TIPOS_OPORTUNIDADE,
     deadline_band,
@@ -16,7 +16,7 @@ from app.domain.status import (
     status_display_label,
     v12_adherence_level,
 )
-from app.domain.units import ECO_ORDER, UNIT_META, build_detail_drawer_html
+from app.domain.units import ECO_ORDER, UNIT_META, build_detail_drawer_html, format_br_number
 from app.services.fx import get_fx_rates
 from app.services.portfolio import (
     build_criteria_rows,
@@ -135,11 +135,20 @@ def query_opportunities(body: OppQueryReq, user: dict[str, Any] = Depends(requir
     abertas = sum(1 for r in rows if r.get("derived_status") in {"aberto", "encerrando"})
     urgentes = sum(1 for r in rows if deadline_band(r.get("data_limite"), r.get("derived_status")) == "u")
     financiadores = len({str(r.get("entidade_std") or "") for r in rows if r.get("entidade_std")})
+    vals_brl = [
+        float(r["valor_brl"])
+        for r in rows
+        if isinstance(r.get("valor_brl"), (int, float)) and r["valor_brl"] > 0
+    ]
+    valor_total_brl = round(sum(vals_brl), 2) if vals_brl else 0.0
+    valor_total_display = f"R$ {format_br_number(valor_total_brl, digits=2)}"
 
     return {
         "kpis": {
             "total": len(rows),
             "abertas": abertas,
+            "valor_total_brl": valor_total_brl,
+            "valor_total_display": valor_total_display,
             "urgentes": urgentes,
             "financiadores": financiadores,
             "acompanhadas": len(tracked_ids),
@@ -160,6 +169,11 @@ def query_unit_opportunities(body: UnitQueryReq, user: dict[str, Any] = Depends(
         "count": len(rows),
         "rows": [_serialize_table_row(r, tracked_ids) for r in rows],
     }
+
+
+@router.get("/eventos")
+def get_public_eventos(user: dict[str, Any] = Depends(require_user)) -> dict[str, Any]:
+    return {"items": list_eventos(get_db())}
 
 
 @router.get("/radar")

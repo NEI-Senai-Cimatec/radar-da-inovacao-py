@@ -59,6 +59,15 @@ def get_portfolio_snapshot(force: bool = False) -> dict[str, Any]:
     opps = ensure_nucleus_levels(raw["opportunities"])
     opps = enrich_opportunities_v12(opps)
     opps = compute_adherence_scores(opps, profile=raw["profile"], history_rows=raw["history"])
+    for r in opps:
+        if "QuIIN" in (r.get("eco_units") or []):
+            tit_norm = normalize_text(r.get("titulo") or "")
+            has_tit_q = bool(re.search(r"quantic|quantum", tit_norm))
+            floor = 60.0 if has_tit_q else 35.0
+            cur = float(r.get("score_aderencia") or 0.0)
+            if cur < floor:
+                r["score_aderencia"] = floor
+                r["aderencia_nivel"] = v12_adherence_level(floor)
 
     cats = get_user_categories(db)
     tracked_ids = {str(t["id_oportunidade"]) for t in raw["tracked"]}

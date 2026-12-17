@@ -9,6 +9,7 @@
     main: "vg",
     sub: "vg",
     activeUnit: "Mar",
+    univSubTab: "opps",
     radarBand: "",
     radarAbr: "",
     finView: "b",
@@ -18,6 +19,7 @@
     lastRows: [],
     lastUnitRows: [],
     devEditais: [],
+    devEventos: [],
     tableSort: {
       results_table: { col: "", dir: "desc" },
       v12_unit_table: { col: "", dir: "desc" }
@@ -43,6 +45,9 @@
   }
 
   function setBusy(on, text) {
+    if (document.body) {
+      document.body.classList.toggle("radar-busy", !!on);
+    }
     var pill = el("radar_loading_pill");
     if (!pill) return;
     var lbl = pill.querySelector(".radar-loading-text");
@@ -91,8 +96,8 @@
     var box = el("v12_user_badge_ui");
     if (!box || !u) return;
     box.innerHTML =
-      '<span class="uinfo"><i class="fa-solid fa-user-circle"></i> ' + esc(u.email || "") +
-      ' <span class="badge bg-light text-primary border ms-1">' + esc(u.role_label || u.cargo || "Leitor") + "</span></span>";
+      '<span class="uinfo"><i class="fa-solid fa-user-circle"></i><span>' + esc(u.email || "") + '</span>' +
+      '<span class="urole">' + esc(u.role_label || u.cargo || "Leitor") + "</span></span>";
   }
 
   function populateFilterOptions(filters) {
@@ -178,15 +183,100 @@
       }).join("") + "</tbody></table>";
   }
 
-  function renderOppKpis(k) {
+  var UNIVERSIDADE_CONGRESSOS = [];
+
+  function formatBrlFallback(val) {
+    return "R$ " + Number(val || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+
+  function renderOppKpis(k, rows) {
     var box = el("kpis");
     if (!box || !k) return;
+    var valDisp = k.valor_total_display;
+    if (!valDisp) {
+      var sumBrl = (rows || []).reduce(function (acc, r) {
+        var v = Number(r && r.valor_brl);
+        return acc + (Number.isFinite(v) && v > 0 ? v : 0);
+      }, 0);
+      valDisp = formatBrlFallback(sumBrl);
+    }
     box.innerHTML =
       '<div class="card"><div class="n">' + esc(k.total) + '</div><div class="l">Filtradas</div></div>' +
       '<div class="card"><div class="n">' + esc(k.abertas) + '</div><div class="l">Abertas</div></div>' +
+      '<div class="card"><div class="n" style="color:#0F9F8F">' + esc(valDisp) + '</div><div class="l">Valor Total</div></div>' +
       '<div class="card"><div class="n" style="color:#E8710A">' + esc(k.urgentes) + '</div><div class="l">Urgentes (&lt;15d)</div></div>' +
-      '<div class="card"><div class="n">' + esc(k.financiadores) + '</div><div class="l">Financiadores</div></div>' +
-      '<div class="card"><div class="n" style="color:#0F9F8F">' + esc(k.acompanhadas) + '</div><div class="l">Acompanhadas</div></div>';
+      '<div class="card"><div class="n">' + esc(k.financiadores) + '</div><div class="l">Financiadores</div></div>';
+  }
+
+  function renderUniversidadeCongressos() {
+    var wrap = el("v12_congressos_table");
+    if (!wrap) return;
+    var q = (el("v12_congressos_search") ? el("v12_congressos_search").value : "").trim().toLowerCase();
+    var items = UNIVERSIDADE_CONGRESSOS.filter(function (c) {
+      if (!q) return true;
+      var hay = [c.nome, c.sigla, c.area, c.local_evento, c.data_evento, c.prazo_submissao].join(" ").toLowerCase();
+      return hay.indexOf(q) !== -1;
+    });
+    if (!items.length) {
+      wrap.innerHTML =
+        '<div class="alert alert-light border text-muted mb-0">' +
+        (UNIVERSIDADE_CONGRESSOS.length
+          ? "Nenhum evento/congresso encontrado para o filtro informado."
+          : "Nenhum evento/congresso cadastrado ainda. Os itens adicionados no Painel do Desenvolvedor aparecerão aqui.") +
+        "</div>";
+      return;
+    }
+    wrap.innerHTML =
+      '<table class="table table-hover align-middle"><thead><tr>' +
+      "<th>Congresso / Evento</th><th>Área</th><th>Data / Período</th><th>Submissão</th><th>Local</th><th>Link</th>" +
+      "</tr></thead><tbody>" +
+      items.map(function (c) {
+        var linkHtml = c.url
+          ? '<a class="b sm" href="' + esc(c.url) + '" target="_blank" rel="noopener">Acessar</a>'
+          : '<span class="text-muted small">-</span>';
+        return (
+          "<tr>" +
+          "<td><b>" + esc(c.nome || "-") + "</b>" + (c.sigla ? ' <span class="badge bg-light text-dark border">' + esc(c.sigla) + "</span>" : "") +
+          (c.descricao ? '<div class="small text-muted">' + esc(c.descricao) + "</div>" : "") + "</td>" +
+          "<td>" + esc(c.area || "-") + "</td>" +
+          "<td>" + esc(c.data_evento || "-") + "</td>" +
+          "<td>" + esc(c.prazo_submissao || "-") + "</td>" +
+          "<td>" + esc(c.local_evento || "-") + "</td>" +
+          "<td>" + linkHtml + "</td>" +
+          "</tr>"
+        );
+      }).join("") +
+      "</tbody></table>";
+  }
+
+  async function loadUniversidadeEventos() {
+    try {
+      var data = await apiFetch("/api/eventos");
+      UNIVERSIDADE_CONGRESSOS = data.items || [];
+    } catch (_e) {
+      UNIVERSIDADE_CONGRESSOS = [];
+    }
+    renderUniversidadeCongressos();
+  }
+
+  function syncUniversidadeSubtabs() {
+    var isUniv = STATE.activeUnit === "Universidade";
+    var bar = el("v12_univ_subtabs");
+    var oppsPanel = el("v12_unit_opps_panel");
+    var congPanel = el("v12_unit_congressos_panel");
+    if (!isUniv) {
+      STATE.univSubTab = "opps";
+    }
+    if (bar) {
+      bar.style.display = isUniv ? "flex" : "none";
+      bar.querySelectorAll("[data-univ-sub]").forEach(function (b) {
+        b.classList.toggle("on", b.getAttribute("data-univ-sub") === STATE.univSubTab);
+      });
+    }
+    var showCong = isUniv && STATE.univSubTab === "congressos";
+    if (oppsPanel) oppsPanel.style.display = showCong ? "none" : "";
+    if (congPanel) congPanel.style.display = showCong ? "" : "none";
+    if (showCong) loadUniversidadeEventos();
   }
 
   function bandLightHtml(band) {
@@ -293,7 +383,7 @@
         body: JSON.stringify(collectFilterPayload(recordHistory))
       });
       STATE.lastRows = data.rows || [];
-      renderOppKpis(data.kpis);
+      renderOppKpis(data.kpis, STATE.lastRows);
       renderOppTable("results_table", STATE.lastRows, false);
       var tb = el("v12_btn_track_toggle");
       if (tb && data.kpis) {
@@ -306,6 +396,7 @@
   }
 
   async function refreshUnitView() {
+    syncUniversidadeSubtabs();
     setBusy(true, "Carregando unidade...");
     try {
       var payload = Object.assign(collectFilterPayload(false), {
@@ -457,9 +548,56 @@
       }).join("") + "</tbody></table>";
   }
 
+  async function refreshDevEventos() {
+    var data = await apiFetch("/api/dev/eventos");
+    STATE.devEventos = data.items || [];
+    var box = el("dev_eventos_table");
+    if (!box) return;
+    if (!STATE.devEventos.length) {
+      box.innerHTML = '<div class="alert alert-light border text-muted mb-0">Nenhum evento cadastrado ainda. Clique em <b>Adicionar Evento</b> para incluir o primeiro.</div>';
+      return;
+    }
+    box.innerHTML =
+      '<table class="table table-sm table-hover align-middle"><thead><tr>' +
+      "<th>Evento / Congresso</th><th>Área</th><th>Data</th><th>Submissão</th><th>Local</th><th>Ações</th>" +
+      "</tr></thead><tbody>" +
+      STATE.devEventos.map(function (ev) {
+        return (
+          "<tr><td><b>" + esc(ev.nome) + "</b>" + (ev.sigla ? ' <span class="badge bg-light text-dark border">' + esc(ev.sigla) + "</span>" : "") + "</td>" +
+          "<td>" + esc(ev.area || "-") + "</td>" +
+          "<td>" + esc(ev.data_evento || "-") + "</td>" +
+          "<td>" + esc(ev.prazo_submissao || "-") + "</td>" +
+          "<td>" + esc(ev.local_evento || "-") + "</td>" +
+          '<td class="text-nowrap">' +
+          '<button type="button" class="b sm" data-dev-edit-evento="' + esc(ev.id) + '"><i class="fa-solid fa-pen"></i></button> ' +
+          '<button type="button" class="b sm text-danger" data-dev-del-evento="' + esc(ev.id) + '"><i class="fa-solid fa-trash"></i></button>' +
+          "</td></tr>"
+        );
+      }).join("") +
+      "</tbody></table>";
+  }
+
+  function openDevEventoModal(row) {
+    var modalEl = el("modal_dev_evento");
+    if (!modalEl) return;
+    var isEdit = !!row;
+    el("dev_ev_modal_title").textContent = isEdit ? "Editar Evento / Congresso" : "Adicionar Evento / Congresso";
+    el("dev_ev_id").value = isEdit ? String(row.id) : "";
+    el("dev_ev_nome").value = isEdit ? (row.nome || "") : "";
+    el("dev_ev_sigla").value = isEdit ? (row.sigla || "") : "";
+    el("dev_ev_area").value = isEdit ? (row.area || "") : "";
+    el("dev_ev_data").value = isEdit ? (row.data_evento || "") : "";
+    el("dev_ev_prazo").value = isEdit ? (row.prazo_submissao || "") : "";
+    el("dev_ev_local").value = isEdit ? (row.local_evento || "") : "";
+    el("dev_ev_url").value = isEdit ? (row.url || "") : "";
+    el("dev_ev_descricao").value = isEdit ? (row.descricao || "") : "";
+    bootstrap.Modal.getOrCreateInstance(modalEl).show();
+  }
+
   async function refreshDevAll() {
     await refreshDevUsers();
     await refreshDevEditais();
+    await refreshDevEventos();
     var aud = await apiFetch("/api/dev/audit");
     if (el("dev_audit_logs_table")) {
       el("dev_audit_logs_table").innerHTML = '<table class="table table-sm"><thead><tr><th>Data</th><th>Ator</th><th>Alvo</th><th>De</th><th>Para</th></tr></thead><tbody>' +
@@ -509,7 +647,7 @@
       if (fmt === "csv") {
         emit("radar_export_payload", {
           format: "csv",
-          filename: "radar_oportunidades",
+          filename: "qfunding_oportunidades",
           headers: ["Título", "Financiador", "Tipo", "Abrangência", "Prazo", "Aderência", "Situação", "Link"],
           rows: (rows || []).map(function (r) {
             return [r.titulo, r.entidade, r.tipo_oportunidade, r.abrangencia, r.data_limite_fmt, r.score_aderencia + "%", r.status_label, r.link_url];
@@ -520,10 +658,10 @@
     }
     emit("radar_export_payload", {
       format: fmt,
-      filename: "radar_oportunidades",
-      title: "Radar da Inovação · Oportunidades",
+      filename: "qfunding_oportunidades",
+      title: "Qfunding · Oportunidades",
       subtitle: "NEI / SENAI CIMATEC",
-      footer: "Fonte: Radar da Inovação, NEI/SENAI CIMATEC",
+      footer: "Fonte: Qfunding, NEI/SENAI CIMATEC",
       headers: ["Título", "Financiador", "Prazo", "Aderência", "Situação"],
       rows: (rows || []).map(function (r) {
         return [r.titulo, r.entidade, r.data_limite_fmt, r.score_aderencia + "% (" + r.aderencia_nivel + ")", r.status_label];
@@ -795,6 +933,13 @@
     if (el("btn_hero_explore")) el("btn_hero_explore").addEventListener("click", function () { switchView("op", "op", ""); });
     if (el("v12_chamadas_ver_todas")) el("v12_chamadas_ver_todas").addEventListener("click", function (e) { e.preventDefault(); switchView("op", "op", ""); });
     if (el("v12_goto_cat_tip")) el("v12_goto_cat_tip").addEventListener("click", function (e) { e.preventDefault(); switchView("adm", "cat", ""); });
+    document.querySelectorAll("[data-univ-sub]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        STATE.univSubTab = this.getAttribute("data-univ-sub") || "opps";
+        syncUniversidadeSubtabs();
+      });
+    });
+    if (el("v12_congressos_search")) el("v12_congressos_search").addEventListener("input", renderUniversidadeCongressos);
     if (el("v12_radar_band_sel")) el("v12_radar_band_sel").addEventListener("change", async function () {
       STATE.radarBand = this.value;
       renderOverview(await apiFetch("/api/radar?band=" + encodeURIComponent(STATE.radarBand) + "&abr=" + encodeURIComponent(STATE.radarAbr)));
@@ -924,9 +1069,10 @@
         document.querySelectorAll("[data-dev-tab]").forEach(function (b) { b.classList.remove("active"); });
         btn.classList.add("active");
         var tgt = btn.getAttribute("data-dev-tab");
-        ["acessos", "auditoria", "local", "editais"].forEach(function (k) {
+        ["acessos", "auditoria", "local", "editais", "eventos"].forEach(function (k) {
           if (el("dev_pane_" + k)) el("dev_pane_" + k).style.display = (k === tgt) ? "" : "none";
         });
+        if (tgt === "eventos") refreshDevEventos();
       });
     });
 
@@ -945,6 +1091,55 @@
 
     // Dev CRUD modal + role select delegation
     if (el("btn_dev_open_add_edital")) el("btn_dev_open_add_edital").addEventListener("click", function () { openDevEditalModal(null); });
+    if (el("btn_dev_open_add_evento")) el("btn_dev_open_add_evento").addEventListener("click", function () { openDevEventoModal(null); });
+    if (el("btn_dev_save_evento")) el("btn_dev_save_evento").addEventListener("click", async function () {
+      try {
+        var rawId = el("dev_ev_id").value;
+        await apiFetch("/api/dev/eventos", {
+          method: "POST",
+          body: JSON.stringify({
+            id: rawId ? parseInt(rawId, 10) : null,
+            nome: el("dev_ev_nome").value,
+            sigla: el("dev_ev_sigla").value,
+            area: el("dev_ev_area").value,
+            data_evento: el("dev_ev_data").value,
+            prazo_submissao: el("dev_ev_prazo").value,
+            local_evento: el("dev_ev_local").value,
+            url: el("dev_ev_url").value,
+            descricao: el("dev_ev_descricao").value
+          })
+        });
+        bootstrap.Modal.getOrCreateInstance(el("modal_dev_evento")).hide();
+        emit("radar_toast", { message: "Evento salvo!" });
+        await refreshDevEventos();
+        if (STATE.activeUnit === "Universidade" && STATE.univSubTab === "congressos") {
+          await loadUniversidadeEventos();
+        }
+      } catch (err) {
+        emit("radar_toast", { message: err.message });
+      }
+    });
+    document.addEventListener("click", async function (e) {
+      var editEvBtn = e.target.closest("[data-dev-edit-evento]");
+      if (editEvBtn) {
+        var evId = parseInt(editEvBtn.getAttribute("data-dev-edit-evento"), 10);
+        var foundEv = STATE.devEventos.find(function (x) { return Number(x.id) === evId; });
+        if (foundEv) openDevEventoModal(foundEv);
+        return;
+      }
+      var delEvBtn = e.target.closest("[data-dev-del-evento]");
+      if (delEvBtn) {
+        var delId = parseInt(delEvBtn.getAttribute("data-dev-del-evento"), 10);
+        if (window.confirm("Deseja realmente excluir este evento?")) {
+          await apiFetch("/api/dev/eventos/" + encodeURIComponent(delId), { method: "DELETE" });
+          emit("radar_toast", { message: "Evento excluído!" });
+          await refreshDevEventos();
+          if (STATE.activeUnit === "Universidade" && STATE.univSubTab === "congressos") {
+            await loadUniversidadeEventos();
+          }
+        }
+      }
+    });
     if (el("btn_dev_save_edital")) el("btn_dev_save_edital").addEventListener("click", async function () {
       try {
         var valRaw = el("dev_ed_valor").value;

@@ -30,9 +30,25 @@ from app.services.fx import convert_value_to_brl, get_fx_rates
 AGAVE_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><g fill="#2e9e44"><path d="M12 22 10.5 8 12 1.5 13.5 8z"/><path d="M12 22 7.2 9.8 4.8 3.8 9.6 9.4z"/><path d="M12 22 16.8 9.8 19.2 3.8 14.4 9.4z"/><path d="M12 22 4.6 14.2 1 10.6 6.6 12.6z"/><path d="M12 22 19.4 14.2 23 10.6 17.4 12.6z"/></g><rect x="5.5" y="21" width="13" height="2" rx="1" fill="#2e9e44"/></svg>'
 ROCKET_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 1.5c3.1 2.3 4.7 5.8 4.7 9.9V16H7.3v-4.6C7.3 7.3 8.9 3.8 12 1.5z" fill="#E8710A"/><circle cx="12" cy="9.3" r="2.1" fill="#0047B6"/><path d="M7.3 12.4 4.2 15.6V19.4l3.1-2.1zM16.7 12.4l3.1 3.2v3.8l-3.1-2.1z" fill="#0047B6"/><path d="M9.6 17h4.8l-.9 3.1L12 22.4l-1.5-2.3z" fill="#E8710A" opacity=".85"/></svg>'
 
-ECO_ORDER = ("Mar", "Sertão", "Aeroespacial", "Digital", "Park", "Startups", "Universidade")
+ECO_ORDER = ("QuIIN", "Mar", "Sertão", "Aeroespacial", "Digital", "Park", "Startups", "Universidade")
 
 UNIT_META: dict[str, dict[str, Any]] = {
+    "QuIIN": {
+        "short": "QuIIN",
+        "full": "QuIIN · Instituto de Ciência e Tecnologia Quântica",
+        "subtab": "QuIIN",
+        "tone": "#6D28D9",
+        "logo": "unit_logos/cimatec.webp",
+        "eixo_label": "Eixo Temático Quântico",
+        "table_title": "Oportunidades para o QuIIN (Tecnologias Quânticas)",
+        "ideia": ("projeto de PD&I em computação, comunicação ou sensoriamento quântico", "QuIIN (SENAI CIMATEC) + grupo de pesquisa internacional + empresa parceira"),
+        "eixos": {
+            "Comunicação quântica": r"comunica[cç][aã]o qu[aâ]ntica|quantum communication|qkd|criptografia p[oó]s-qu[aâ]ntica",
+            "Computação quântica": r"computa[cç][aã]o qu[aâ]ntica|quantum computing|qubit|qpu|quantum machine learning|algoritmo qu[aâ]ntico",
+            "Sensores quânticos": r"sensor(?:es)? qu[aâ]ntic|quantum sensor|metrologia qu[aâ]ntica|magnet[oô]metro",
+            "Tecnologias quânticas (geral)": r"qu[aâ]ntic|quantum|qise|nqni",
+        },
+    },
     "Mar": {
         "short": "CIMATEC Mar",
         "full": "CIMATEC Mar",
@@ -158,6 +174,7 @@ FUNDER_GROUPS = {
 }
 
 CAMPUS_SEARCH_QUERIES: dict[str, str] = {
+    "QuIIN": '("comunicação quântica" OR "sensores quânticos" OR "computação quântica" OR "quantum communication" OR "quantum sensors" OR "quantum computing" OR quântica OR "tecnologia quântica" OR quantum)',
     "Sertão": '(semiárido OR "semi-arid" OR sertão OR seca OR drought OR sequía OR estiagem OR dessalinização OR desalination OR desalinización OR "reúso de água" OR "water reuse" OR cisternas OR irrigação OR irrigation OR gotejamento OR "drip irrigation" OR "agricultura familiar" OR "family farming" OR PRONAMP OR agroecologia OR agroecology OR caprino OR ovinocultura OR apicultura OR beekeeping OR mandioca OR cassava OR "palma forrageira" OR "convivência com o semiárido" OR "segurança alimentar" OR "energia solar" OR "solar energy" OR fotovoltaica OR photovoltaic OR "energia eólica" OR "wind energy" OR biomassa OR biomass OR biogás OR biogas OR "tecnologia social" OR "inclusão produtiva" OR desertificação OR caatinga OR fitoterapia OR "plantas medicinais" OR "cerâmica vermelha" OR "cooperativismo rural" OR "economia solidária" OR "saneamento rural" OR "adaptação climática" OR "resiliência hídrica" OR "barragem subterrânea" OR "captação de água de chuva" OR "poço artesiano" OR silagem OR "São Francisco")',
     "Aeroespacial": '(aeroespacial OR aerospace OR aviação OR aviation OR aeronáutica OR aeronautics OR propulsão OR propulsion OR foguete OR rocket OR lançador OR launcher OR satélite OR satellite OR orbital OR suborbital OR "compósitos aeroespaciais" OR "fibra de carbono" OR "carbon fiber" OR "manufatura aditiva aeroespacial" OR "impressão 3D metálica" OR aviónica OR avionics OR drone OR drones OR VANT OR UAV OR UAS OR RPAS OR fuselagem OR fuselage OR aerodinâmica OR aerodynamics OR aeroestruturas OR "turbina aeronáutica" OR "motor foguete" OR "ensaios não destrutivos" OR NDT OR "certificação aeronáutica" OR "navegação inercial" OR telemetria OR telemetry OR radar OR "guerra eletrônica" OR "electronic warfare" OR microgravidade OR microgravity OR "observação da Terra" OR "Earth observation" OR Alcântara OR AEB OR DCTA OR INPE OR GNSS OR payload OR "controle de voo")',
     "Mar": '(oceanografia OR oceanography OR "economia azul" OR "blue economy" OR aquicultura OR aquaculture OR maricultura OR "biotecnologia marinha" OR "marine biotechnology" OR "microalgas marinhas" OR manguezal OR mangrove OR "recifes de coral" OR "energia maremotriz" OR "eólica offshore" OR "offshore wind" OR "engenharia naval" OR "naval engineering" OR "construção naval" OR shipbuilding OR "plataforma offshore" OR ROV OR AUV OR "veículo subaquático" OR "underwater vehicle" OR "robótica submarina" OR "pré-sal" OR "pre-salt" OR subsea OR "dutos submarinos" OR risers OR "descomissionamento offshore" OR "sísmica marinha" OR hidrografia OR batimetria OR "monitoramento costeiro" OR "poluição marinha" OR "derramamento de óleo" OR "dessalinização de água do mar" OR "mineração submarina" OR "carbono azul" OR sonar OR "cabos submarinos" OR carcinicultura OR "terminal portuário" OR dragagem OR cabotagem OR FPSO OR FLNG OR "Amazônia Azul" OR CIRM OR PROMAR)',
@@ -263,6 +280,7 @@ def unit_icon_html(u: str) -> str:
     if u == "Startups":
         return f'<span class="ci">{ROCKET_SVG}</span>'
     cls = {
+        "QuIIN": "fa-atom",
         "Mar": "fa-anchor",
         "Aeroespacial": "fa-plane",
         "Digital": "fa-lightbulb",
@@ -324,6 +342,8 @@ def enrich_opportunities_v12(rows: list[dict[str, Any]]) -> list[dict[str, Any]]
         r["derived_status"] = derived_status
         if effective_dl and not r.get("data_limite"):
             r["data_limite"] = effective_dl
+        if str(r.get("fonte_oficial") or "") == "quantum" and str(r.get("tipo_oportunidade") or "").strip() in {"", "Outros"}:
+            r["tipo_oportunidade"] = "Fomento à pesquisa"
 
         ent_std = standardize_funder_name(r.get("entidade"), r.get("fonte_oficial"), r.get("titulo"))
         r["entidade_std"] = ent_std
@@ -504,7 +524,7 @@ def build_svg_radar_html(open_elig_rows: list[dict[str, Any]], vf_band: str = ""
         )
 
     return (
-        f'<svg viewBox="0 0 600 600" role="img" aria-label="Radar de oportunidades abertas por campus e prazo">'
+        f'<svg viewBox="0 0 600 600" role="img" aria-label="Qfunding de oportunidades abertas por campus e prazo">'
         f'<defs><radialGradient id="rbg" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#0b3f8f"/><stop offset="1" stop-color="#062456"/></radialGradient></defs>'
         f'<circle cx="{C}" cy="{C}" r="{R}" fill="url(#rbg)"/>'
         f'{"".join(rings)}{"".join(spokes)}{ring_labels}{sweep_svg}{"".join(blips)}</svg>{"".join(labels_html)}'

@@ -76,7 +76,7 @@ def get_settings() -> dict:
 
 STATUS_TZ_NAME = "America/Sao_Paulo"
 APP_TITLE = (
-    "RADAR DA INOVAÇÃO · Plataforma piloto de prospecção de oportunidades de financiamento "
+    "QFUNDING · Plataforma piloto de prospecção de oportunidades de financiamento "
     "de atividades acadêmicas e de colaboração internacional em projetos de pesquisa para o "
     "ecossistema SENAI CIMATEC."
 )
