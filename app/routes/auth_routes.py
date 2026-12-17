@@ -1,6 +1,7 @@
 """Rotas de autenticação Supabase, restauração de sessão e troca de senha."""
 from __future__ import annotations
 
+import threading
 from typing import Any
 
 from fastapi import APIRouter, Depends, Request, Response
@@ -81,7 +82,10 @@ def login(body: LoginReq, response: Response) -> dict[str, Any]:
     if not res.get("success"):
         return res
     session_data = _enrich_session_payload(res["user"], res["access_token"], res.get("refresh_token"))
-    log_user_access(get_db(), session_data["user"], "LOGIN", "Acesso via e-mail/senha")
+    threading.Thread(
+        target=lambda: log_user_access(get_db(), session_data["user"], "LOGIN", "Acesso via e-mail/senha"),
+        daemon=True,
+    ).start()
     response.set_cookie("radar_access_token", res["access_token"], httponly=True, samesite="lax", max_age=86400 * 7)
     return {"success": True, "session": session_data}
 

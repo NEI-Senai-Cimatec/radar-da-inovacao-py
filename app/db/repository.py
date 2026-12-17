@@ -18,7 +18,7 @@ def read_table(db: Any, table_name: str, order_by: str | None = None) -> list[di
     return db.query(sql)
 
 
-def read_app_data(db: Any, only_validated: bool = True) -> dict[str, Any]:
+def read_app_data(db: Any, only_validated: bool = True, include_extras: bool = False) -> dict[str, Any]:
     opp_cols = [c for c in db.list_columns("oportunidades") if c != "proveniencia_json"]
     if opp_cols:
         sel_expr = ", ".join(
@@ -53,12 +53,12 @@ def read_app_data(db: Any, only_validated: bool = True) -> dict[str, Any]:
             "saved_searches": _fetch("SELECT * FROM buscas_salvas ORDER BY id ASC"),
             "tracked": _fetch("SELECT * FROM editais_rastreados ORDER BY updated_at DESC"),
             "profile": profile_rows[0] if profile_rows else {},
-            "history": _fetch("SELECT * FROM historico_buscas ORDER BY executed_at DESC"),
-            "collaborators": _fetch("SELECT * FROM colaboradores"),
-            "logs": _fetch("SELECT * FROM logs_coleta ORDER BY id DESC LIMIT 300"),
-            "winning_researchers": _fetch("SELECT * FROM pesquisadores_vencedores"),
-            "approved_projects": _fetch("SELECT * FROM projetos_aprovados"),
-            "metrics": _fetch("SELECT * FROM metrics_coleta ORDER BY id DESC LIMIT 500"),
+            "history": _fetch("SELECT * FROM historico_buscas ORDER BY executed_at DESC LIMIT 50"),
+            "collaborators": _fetch("SELECT * FROM colaboradores") if include_extras else [],
+            "logs": _fetch("SELECT * FROM logs_coleta ORDER BY id DESC LIMIT 100"),
+            "winning_researchers": _fetch("SELECT * FROM pesquisadores_vencedores") if include_extras else [],
+            "approved_projects": _fetch("SELECT * FROM projetos_aprovados") if include_extras else [],
+            "metrics": _fetch("SELECT * FROM metrics_coleta ORDER BY id DESC LIMIT 500") if include_extras else [],
         }
 
 
