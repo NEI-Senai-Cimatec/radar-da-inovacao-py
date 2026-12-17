@@ -112,7 +112,7 @@ def list_dev_editais(user: dict[str, Any] = Depends(require_developer)) -> dict[
             "data_limite_fmt": "Fluxo Contínuo" if r.get("fluxo_continuo") else format_date_ddmmyyyy(r.get("data_limite")),
             "fluxo_continuo": bool(r.get("fluxo_continuo")),
             "link_detalhe": r.get("link_detalhe") or r.get("link_origem") or "",
-            "valor_financiado": r.get("valor_financiado"),
+            "valor_financiado": r.get("valor_num") if r.get("valor_num") is not None else r.get("valor_financiado"),
             "moeda": r.get("moeda") or "BRL",
             "elegibilidade": r.get("elegibilidade") or "",
             "area_tematica": r.get("area_tematica") or "",
@@ -160,7 +160,10 @@ def save_dev_edital(body: EditalCRUDReq, user: dict[str, Any] = Depends(require_
         "fluxo_continuo": 1 if body.fluxo_continuo else 0,
         "link_detalhe": body.link_detalhe.strip(),
         "link_origem": body.link_detalhe.strip(),
+        "valor": body.valor_financiado,
         "valor_financiado": body.valor_financiado,
+        "valor_teto_projeto": body.valor_financiado,
+        "valor_texto": None,
         "moeda": body.moeda or "BRL",
         "elegibilidade": body.elegibilidade.strip() or None,
         "area_tematica": body.area_tematica.strip() or None,
@@ -176,7 +179,7 @@ def save_dev_edital(body: EditalCRUDReq, user: dict[str, Any] = Depends(require_
 
     clear_fields: dict[str, list[str]] = {}
     if is_edit:
-        clr = [k for k in ("data_limite", "valor_financiado", "elegibilidade", "descricao_resumida") if row[k] is None]
+        clr = [k for k in ("data_limite", "valor", "valor_financiado", "valor_teto_projeto", "valor_texto", "elegibilidade", "descricao_resumida") if row[k] is None]
         if clr:
             clear_fields[rec_id] = clr
 
