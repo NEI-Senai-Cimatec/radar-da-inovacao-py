@@ -17,6 +17,7 @@ from app.domain.status import (
     v12_adherence_level,
 )
 from app.domain.units import ECO_ORDER, UNIT_META, build_detail_drawer_html, format_br_number
+from app.services.ai_client import needs_pt_translation, translate_text_pt
 from app.services.fx import get_fx_rates
 from app.services.portfolio import (
     build_criteria_rows,
@@ -194,6 +195,20 @@ def get_detail(id_registro: str, user: dict[str, Any] = Depends(require_user)) -
     row = next((r for r in snap["opportunities"] if str(r.get("id_registro")) == id_registro), None)
     if not row:
         raise HTTPException(status_code=404, detail="Oportunidade não encontrada.")
+    obj = str(row.get("objeto_display") or row.get("descricao_resumida") or "").strip()
+    if needs_pt_translation(obj, str(row.get("idioma") or "")):
+        translated = translate_text_pt(obj)
+        if translated and translated != obj:
+            row["objeto_display"] = translated
+            row["descricao_resumida"] = translated
+            row["idioma"] = "pt"
+            try:
+                get_db().execute(
+                    "UPDATE oportunidades SET descricao_resumida = ?, idioma = 'pt' WHERE id_registro = ?",
+                    [translated, id_registro],
+                )
+            except Exception:
+                pass
     is_tr = id_registro in snap["tracked_ids"]
     return {
         "id_registro": id_registro,

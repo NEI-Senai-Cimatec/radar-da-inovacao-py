@@ -1,6 +1,7 @@
 """Conexão unificada SQLite + PostgreSQL com tradução de placeholders '?' / ':name'."""
 from __future__ import annotations
 
+import logging
 import sqlite3
 import threading
 from contextlib import contextmanager
@@ -74,7 +75,7 @@ class Database:
             conn = psycopg.connect(
                 self.database_url,
                 row_factory=dict_row,
-                connect_timeout=15,
+                connect_timeout=5,
                 prepare_threshold=None,
             )
             try:
@@ -161,6 +162,15 @@ def get_db() -> Database:
                 db = Database()
                 from app.db.schema import init_database
 
-                init_database(db)
+                try:
+                    init_database(db)
+                except Exception as exc:
+                    if not db.is_postgres:
+                        raise
+                    logging.getLogger(__name__).warning(
+                        "PostgreSQL inacessível (%s); usando SQLite local como fallback.", exc
+                    )
+                    db = Database(database_url="")
+                    init_database(db)
                 _DEFAULT_DB = db
     return _DEFAULT_DB

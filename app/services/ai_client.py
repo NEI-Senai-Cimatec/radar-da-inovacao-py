@@ -213,6 +213,28 @@ def ai_request_vision(prompt: str, image_b64: str, mime: str = "image/png") -> s
     return None
 
 
+_RE_EN_WORDS = re.compile(
+    r"\b(?:the|and|for|with|this|that|from|will|research|funding|program|programme|proposals?|eligible|applicants?|deadline|solicitation|support|projects?|development|innovation|call|under|which|are|have|into|between|through|about|including|applications?|award|awards)\b",
+    re.IGNORECASE,
+)
+_RE_PT_WORDS = re.compile(
+    r"\b(?:para|com|não|nao|são|sao|dos|das|uma|como|pelo|pela|edital|chamada|pesquisa|inovação|inovacao|fomento|apoio|projetos?|desenvolvimento|inscrições|inscricoes|submissão|submissao)\b",
+    re.IGNORECASE,
+)
+
+
+def needs_pt_translation(text: str, idioma: str = "") -> bool:
+    txt = sanitize_utf8_text(text).strip()
+    if not txt or txt.lower() in {"não informado", "nao informado", "na", "-"}:
+        return False
+    lang = (idioma or "").strip().lower()
+    en_hits = len(_RE_EN_WORDS.findall(txt))
+    pt_hits = len(_RE_PT_WORDS.findall(txt))
+    if lang.startswith(("en", "de", "fr", "es")) and pt_hits == 0:
+        return True
+    return en_hits >= 2 and en_hits > pt_hits
+
+
 def translate_text_pt(text: str) -> str:
     txt = sanitize_utf8_text(text).strip()
     if not txt:
@@ -232,17 +254,24 @@ def translate_text_pt(text: str) -> str:
 
 
 def translate_records_to_pt_br(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    translate_flag = os.getenv("AI_TRANSLATE_EU", "false").strip().lower() == "true"
+    translate_flag = os.getenv("AI_TRANSLATE_EU", "true").strip().lower() != "false"
     if not translate_flag:
         return rows
     out = []
     for row in rows:
         r = dict(row)
         lang = str(r.get("idioma") or "").strip().lower()
-        if lang.startswith(("en", "de", "fr", "es")):
-            if r.get("descricao_resumida"):
-                r["descricao_resumida"] = translate_text_pt(str(r["descricao_resumida"]))
+        desc_res = str(r.get("descricao_resumida") or "").strip()
+        desc_comp = str(r.get("descricao_completa") or "").strip()
+        elig = str(r.get("elegibilidade") or "").strip()
+        if needs_pt_translation(desc_res, lang):
+            r["descricao_resumida"] = translate_text_pt(desc_res)
             r["idioma"] = "pt"
+        if needs_pt_translation(desc_comp, lang):
+            r["descricao_completa"] = translate_text_pt(desc_comp)
+            r["idioma"] = "pt"
+        if needs_pt_translation(elig, lang):
+            r["elegibilidade"] = translate_text_pt(elig)
         out.append(r)
     return out
 

@@ -615,10 +615,12 @@ def build_detail_drawer_html(row: dict[str, Any] | None, is_tracked: bool = Fals
         obj_html = '<div class="k" style="font-size:10px;font-weight:700;color:#6b7280;margin-top:10px">OBJETO DE FINANCIAMENTO</div><p class="na" style="margin:4px 0 14px">Não informado</p>'
 
     eff_url = str(row.get("link_detalhe") or row.get("link_origem") or "").strip()
-    if re.match(r"^https?://", eff_url, re.IGNORECASE):
+    if str(row.get("validacao_motivo") or "").strip() == "link_indisponivel":
+        open_btn = '<button type="button" class="b" disabled title="Link oficial indisponível ou fora do ar"><i class="fa-solid fa-link-slash"></i> Link indisponível</button>'
+    elif re.match(r"^https?://", eff_url, re.IGNORECASE):
         open_btn = f'<a class="b p" href="{html_escape(eff_url)}" target="_blank" rel="noopener" style="text-decoration:none"><i class="fa-solid fa-arrow-up-right-from-square"></i>Abrir edital</a>'
     else:
-        open_btn = '<button type="button" class="b" disabled>Link não informado</button>'
+        open_btn = '<button type="button" class="b" disabled>Link indisponível</button>'
 
     id_reg = html_escape(str(row.get("id_registro") or ""))
     star_btn = f'<button type="button" class="b {"on" if is_tracked else ""}" data-toggle-star="{id_reg}">{"★ Acompanhando" if is_tracked else "☆ Acompanhar"}</button>'
