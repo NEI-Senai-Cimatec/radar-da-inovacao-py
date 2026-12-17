@@ -809,18 +809,38 @@
     }
   }
 
-  async function refreshDevEditais() {
-    var data = await apiFetch("/api/dev/editais");
-    STATE.devEditais = data.items || [];
+  function renderDevEditaisTable() {
     var box = el("dev_editais_table");
     if (!box) return;
+    var q = normText(el("dev_editais_search") ? el("dev_editais_search").value : "");
+    var items = (STATE.devEditais || []).filter(function (r) {
+      if (!q) return true;
+      var hay = normText((r.titulo || "") + " " + (r.entidade || "") + " " + (r.id_registro || "") + " " + (r.campus || ""));
+      return hay.indexOf(q) !== -1;
+    });
     box.innerHTML = '<table class="table table-sm table-hover align-middle"><thead><tr><th>Título</th><th>Entidade</th><th>Prazo</th><th>Situação</th><th>Campi</th><th>Ações</th></tr></thead><tbody>' +
-      STATE.devEditais.slice(0, 300).map(function (r) {
+      items.map(function (r) {
         return "<tr><td><b>" + esc(r.titulo) + "</b></td><td>" + esc(r.entidade) + "</td><td>" + esc(r.data_limite_fmt) +
           "</td><td>" + esc(r.status_label) + "</td><td class='small'>" + esc(r.campus) + "</td><td class='text-nowrap'>" +
           '<button type="button" class="b sm" data-dev-edit-edital="' + esc(r.id_registro) + '"><i class="fa-solid fa-pen"></i></button> ' +
           '<button type="button" class="b sm text-danger" data-dev-del-edital="' + esc(r.id_registro) + '"><i class="fa-solid fa-trash"></i></button></td></tr>';
       }).join("") + "</tbody></table>";
+  }
+
+  async function refreshDevEditais() {
+    var data = await apiFetch("/api/dev/editais");
+    STATE.devEditais = data.items || [];
+    renderDevEditaisTable();
+  }
+
+  async function syncPortalCacheAfterEdit() {
+    try {
+      var boot = await apiFetch("/api/bootstrap?force=1");
+      STATE.bootstrap = boot;
+      STATE.allOpportunities = boot.all_opportunities || [];
+      STATE.unitMetas = boot.unit_metas || {};
+      renderOverview(boot.overview);
+    } catch (_e) {}
   }
 
   async function refreshDevEventos() {
@@ -1164,6 +1184,7 @@
             await apiFetch("/api/dev/editais/" + encodeURIComponent(value.id), { method: "DELETE" });
             emit("radar_toast", { message: "Edital excluído da base" });
             await refreshDevEditais();
+            await syncPortalCacheAfterEdit();
           }
           return;
         }
@@ -1442,6 +1463,7 @@
     });
 
     // Dev CRUD modal + role select delegation
+    if (el("dev_editais_search")) el("dev_editais_search").addEventListener("input", renderDevEditaisTable);
     if (el("btn_dev_open_add_edital")) el("btn_dev_open_add_edital").addEventListener("click", function () { openDevEditalModal(null); });
     if (el("btn_dev_open_add_evento")) el("btn_dev_open_add_evento").addEventListener("click", function () { openDevEventoModal(null); });
     if (el("btn_dev_save_evento")) el("btn_dev_save_evento").addEventListener("click", async function () {
@@ -1520,6 +1542,7 @@
         bootstrap.Modal.getOrCreateInstance(el("modal_dev_edital")).hide();
         emit("radar_toast", { message: "Edital salvo! Aderência: " + (res.campus || "A classificar") });
         await refreshDevEditais();
+        await syncPortalCacheAfterEdit();
       } catch (err) {
         emit("radar_toast", { message: err.message });
       }

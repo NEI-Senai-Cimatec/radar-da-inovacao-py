@@ -96,7 +96,7 @@ def del_local_permission(email: str, user: dict[str, Any] = Depends(require_deve
 
 @router.get("/editais")
 def list_dev_editais(user: dict[str, Any] = Depends(require_developer)) -> dict[str, Any]:
-    snap = get_portfolio_snapshot()
+    snap = get_portfolio_snapshot(force=True)
     rows = []
     for r in snap["opportunities"]:
         rows.append({

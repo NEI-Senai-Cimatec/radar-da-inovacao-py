@@ -85,8 +85,8 @@ def _serialize_table_row(row: dict[str, Any], tracked_ids: set[str]) -> dict[str
 
 
 @router.get("/bootstrap")
-def bootstrap(user: dict[str, Any] = Depends(require_user)) -> dict[str, Any]:
-    snap = get_portfolio_snapshot()
+def bootstrap(force: bool = False, user: dict[str, Any] = Depends(require_user)) -> dict[str, Any]:
+    snap = get_portfolio_snapshot(force=force)
     opps = snap["opportunities"]
 
     funders = sorted({str(r.get("entidade_std") or "") for r in opps if r.get("entidade_std")})

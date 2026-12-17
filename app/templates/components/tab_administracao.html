@@ -176,7 +176,10 @@
         <h6 style="margin:0;color:#0b2a5b;font-weight:700"><i class="fa-solid fa-pen-to-square"></i> Cadastro, Edição e Exclusão de Editais</h6>
         <p style="margin:4px 0 0;color:#64748b;font-size:0.85rem">Adicione editais manualmente, edite informações cadastradas ou remova registros. Na criação/edição, a aderência aos núcleos é calculada automaticamente pelos critérios do sistema.</p>
       </div>
-      <button id="btn_dev_open_add_edital" type="button" class="b p"><i class="fa-solid fa-plus"></i> Adicionar Edital Manual</button>
+      <div class="d-flex gap-2 align-items-center flex-wrap">
+        <input id="dev_editais_search" type="text" class="form-control form-control-sm" style="width:240px" placeholder="Buscar edital por título ou entidade..." />
+        <button id="btn_dev_open_add_edital" type="button" class="b p"><i class="fa-solid fa-plus"></i> Adicionar Edital Manual</button>
+      </div>
     </div>
     <div id="dev_editais_table" class="radar-table-wrap"></div>
   </div>
