@@ -654,7 +654,7 @@
       var rows = filterOpportunitiesLocal(STATE.allOpportunities, baseParams).filter(function (r) {
         return (r.eco_units || []).indexOf(STATE.activeUnit) !== -1;
       });
-      var lvl = el("v12_unit_level") ? el("v12_unit_level").value : "ms";
+      var lvl = el("v12_unit_level") ? el("v12_unit_level").value : "";
       if (lvl === "ms") {
         rows = rows.filter(function (r) {
           return r.aderencia_nivel === "Média" || r.aderencia_nivel === "Alta" || r.aderencia_nivel === "Muito alta";
@@ -683,7 +683,7 @@
       var payload = Object.assign(collectFilterPayload(false), {
         unit: STATE.activeUnit,
         eixo: el("v12_unit_eixo") ? el("v12_unit_eixo").value : "",
-        level: el("v12_unit_level") ? el("v12_unit_level").value : "ms"
+        level: el("v12_unit_level") ? el("v12_unit_level").value : ""
       });
       var data = await apiFetch("/api/opportunities/unit-query", {
         method: "POST",

@@ -515,9 +515,13 @@ def build_svg_radar_html(open_elig_rows: list[dict[str, Any]], vf_band: str = ""
     labels_html = []
     for i, u in enumerate(ECO_ORDER, start=1):
         a = (i - 0.5) * SP
-        rl = R + 40
-        x = C + rl * math.sin(math.radians(a))
-        y = C - rl * math.cos(math.radians(a))
+        rad = math.radians(a)
+        rl = R + 44
+        x = C + rl * math.sin(rad)
+        y = C - rl * math.cos(rad)
+        # Evita sobreposição horizontal de rótulos largos próximos ao topo (0°) e à base (180°)
+        if abs(math.cos(rad)) > 0.82:
+            x += 36 if math.sin(rad) >= 0 else -36
         cnt = counts[u]
         labels_html.append(
             f'<div class="rlab {"" if cnt > 0 else "z"}" data-radar-unit="{html_escape(u)}" style="left:{x / 6:.2f}%;top:{y / 6:.2f}%" '
