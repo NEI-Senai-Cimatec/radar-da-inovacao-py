@@ -71,7 +71,12 @@ class Database:
         if self.is_postgres:
             if psycopg is None:
                 raise RuntimeError("psycopg não instalado para conexão PostgreSQL.")
-            conn = psycopg.connect(self.database_url, row_factory=dict_row, connect_timeout=15)
+            conn = psycopg.connect(
+                self.database_url,
+                row_factory=dict_row,
+                connect_timeout=15,
+                prepare_threshold=None,
+            )
             try:
                 yield conn
                 conn.commit()
@@ -126,7 +131,10 @@ class Database:
         with self.connect() as conn:
             if self.is_postgres:
                 cur = conn.cursor()
-                cur.execute(sql_script)
+                for stmt in sql_script.split(";"):
+                    s = stmt.strip()
+                    if s:
+                        cur.execute(s)
             else:
                 conn.executescript(sql_script)
 
