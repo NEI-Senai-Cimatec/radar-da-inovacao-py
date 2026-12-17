@@ -4,6 +4,7 @@ from __future__ import annotations
 import sqlite3
 import threading
 from contextlib import contextmanager
+from pathlib import Path
 from typing import Any, Iterator
 
 from app.config import get_settings
@@ -81,6 +82,8 @@ class Database:
                 conn.close()
         else:
             with self._lock:
+                if self.db_path and self.db_path != ":memory:":
+                    Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
                 conn = sqlite3.connect(self.db_path, timeout=30.0, check_same_thread=False)
                 conn.row_factory = sqlite3.Row
                 conn.execute("PRAGMA journal_mode=WAL")
@@ -139,10 +142,17 @@ class Database:
 
 
 _DEFAULT_DB: Database | None = None
+_DEFAULT_DB_LOCK = threading.Lock()
 
 
 def get_db() -> Database:
     global _DEFAULT_DB
     if _DEFAULT_DB is None:
-        _DEFAULT_DB = Database()
+        with _DEFAULT_DB_LOCK:
+            if _DEFAULT_DB is None:
+                db = Database()
+                from app.db.schema import init_database
+
+                init_database(db)
+                _DEFAULT_DB = db
     return _DEFAULT_DB

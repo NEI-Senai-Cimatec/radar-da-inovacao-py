@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import tempfile
 from functools import lru_cache
 from pathlib import Path
 from dotenv import load_dotenv
@@ -46,9 +47,14 @@ def env_float(name: str, default: float) -> float:
 
 @lru_cache(maxsize=1)
 def get_settings() -> dict:
+    is_vercel = bool(env_str("VERCEL"))
+    writable_dir = (Path(tempfile.gettempdir()) / "radar_da_inovacao") if is_vercel else BASE_DIR
+    sqlite_env = env_str("SQLITE_DB_PATH")
+    db_path = str(app_path(sqlite_env)) if sqlite_env else str(writable_dir / "funding_intelligence.sqlite")
     return {
         "base_dir": BASE_DIR,
-        "db_path": str(app_path(env_str("SQLITE_DB_PATH", "funding_intelligence.sqlite"))),
+        "is_vercel": is_vercel,
+        "db_path": db_path,
         "database_url": env_str("DATABASE_URL"),
         "supabase_url": env_str("SUPABASE_URL"),
         "supabase_anon_key": env_str("SUPABASE_ANON_KEY") or env_str("SUPABASE_KEY"),
@@ -64,9 +70,9 @@ def get_settings() -> dict:
         "scrape_diff_delay": env_float("SCRAPE_DIFF_DELAY", 0.5),
         "eu_api_proxy_url": env_str("EU_API_PROXY_URL"),
         "demo_mode": env_bool("FI_DEMO_MODE", False),
-        "auto_scheduler_enabled": env_bool("AUTO_SCHEDULER_ENABLED", True),
-        "logs_dir": app_path("logs"),
-        "exports_dir": app_path("data_exports"),
+        "auto_scheduler_enabled": env_bool("AUTO_SCHEDULER_ENABLED", not is_vercel),
+        "logs_dir": writable_dir / "logs",
+        "exports_dir": writable_dir / "data_exports",
         "static_dir": app_path("static"),
         "templates_dir": app_path("app", "templates"),
         "docs_dir": app_path("docs"),
