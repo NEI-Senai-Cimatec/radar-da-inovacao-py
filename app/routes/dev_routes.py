@@ -188,7 +188,12 @@ def save_dev_edital(body: EditalCRUDReq, user: dict[str, Any] = Depends(require_
         row["campus"] = derive_campus_from_levels(row)
 
     db = get_db()
-    upsert_opportunities(db, [row], clear_fields=clear_fields or None)
+    up_res = upsert_opportunities(db, [row], clear_fields=clear_fields or None)
+    if up_res.get("failed"):
+        raise HTTPException(
+            status_code=500,
+            detail=f"Falha ao salvar edital no banco: {'; '.join(up_res.get('errors') or ['erro desconhecido'])}",
+        )
     log_user_access(db, user, "EDITAR_EDITAL" if is_edit else "ADICIONAR_EDITAL", f"{row['titulo']} ({rec_id})")
     invalidate_portfolio_cache()
     return {"success": True, "id_registro": rec_id, "campus": row.get("campus") or "A classificar"}

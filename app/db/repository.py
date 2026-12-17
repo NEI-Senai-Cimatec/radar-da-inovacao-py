@@ -73,7 +73,7 @@ def upsert_opportunities(
     cols = db.list_columns("oportunidades")
     cols_no_pk = [c for c in cols if c != "id_registro"]
     non_text_cols = {
-        "valor_financiado", "valor_teto_projeto", "pagina_coletada", "fluxo_continuo",
+        "valor", "valor_financiado", "valor_teto_projeto", "pagina_coletada", "fluxo_continuo",
         "data_publicacao", "data_abertura", "data_limite", "data_encerramento", "data_vigencia_fim",
         "data_hora_coleta", "enrichment_at", "validacao_em",
     }
