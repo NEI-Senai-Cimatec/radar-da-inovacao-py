@@ -341,27 +341,34 @@ def seed_saved_searches(db: Any) -> None:
     if cnt and cnt[0]["n"] > 0:
         return
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    for nome, q in [
-        ("Tecnologias quânticas", '(quântica OR "tecnologia quântica" OR quantum) AND (edital OR chamada OR grant OR fellowship)'),
-        ("Comunicação, sensores e computação quântica", '"comunicação quântica" OR "sensores quânticos" OR "computação quântica" OR "quantum communication" OR "quantum sensors" OR "quantum computing"'),
-    ]:
-        db.execute(
-            "INSERT INTO buscas_salvas (nome_busca, query_text, payload_avancado, alerta_ativo, created_at, last_run_at) VALUES (?, ?, ?, ?, ?, ?)",
-            [nome, q, "{}", True if db.is_postgres else 1, now, now],
-        )
+    db.execute(
+        "INSERT INTO buscas_salvas (nome_busca, query_text, payload_avancado, alerta_ativo, created_at, last_run_at) VALUES (?, ?, ?, ?, ?, ?)",
+        ["QuIIN · Tecnologias Quânticas", CAMPUS_SEARCH_QUERIES["QuIIN"], "{}", True if db.is_postgres else 1, now, now],
+    )
 
 
 def ensure_campus_saved_searches(db: Any) -> None:
+    # Remove as duas buscas quânticas antigas separadas e unifica na busca do QuIIN
+    for legacy_name in ("Tecnologias quânticas", "Comunicação, sensores e computação quântica", "Campus QuIIN"):
+        db.execute("DELETE FROM buscas_salvas WHERE nome_busca = ?", [legacy_name])
+
     existing = {r["nome_busca"]: r["query_text"] for r in db.query("SELECT nome_busca, query_text FROM buscas_salvas")}
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     for nm, q_new in CAMPUS_SEARCH_QUERIES.items():
-        nome = nm if nm.startswith("SENAI") else ("Universidade SENAI CIMATEC" if nm == "Universidade" else f"Campus {nm}")
+        if nm == "QuIIN":
+            nome = "QuIIN · Tecnologias Quânticas"
+        elif nm.startswith("SENAI"):
+            nome = nm
+        elif nm == "Universidade":
+            nome = "Universidade SENAI CIMATEC"
+        else:
+            nome = f"Campus {nm}"
         if nome not in existing:
             db.execute(
                 "INSERT INTO buscas_salvas (nome_busca, query_text, payload_avancado, alerta_ativo, created_at, last_run_at) VALUES (?, ?, ?, ?, ?, ?)",
                 [nome, q_new, "{}", True if db.is_postgres else 1, now, now],
             )
-        elif nm in {"SENAI CIMATEC (amplo)", "Universidade"} and existing[nome] != q_new:
+        elif nm in {"QuIIN", "SENAI CIMATEC (amplo)", "Universidade"} and existing[nome] != q_new:
             db.execute("UPDATE buscas_salvas SET query_text = ? WHERE nome_busca = ?", [q_new, nome])
 
 
