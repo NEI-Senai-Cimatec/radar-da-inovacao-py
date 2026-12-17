@@ -84,7 +84,7 @@ def upsert_opportunities(
         new_expr = f"excluded.{cn}" if cn in non_text_cols else f"NULLIF(excluded.{cn}, '')"
         base_expr = f"COALESCE({new_expr}, oportunidades.{cn})"
         if cn in manual_guard and "validacao_motivo" in cols:
-            base_expr = f"CASE WHEN oportunidades.validacao_motivo LIKE 'manual:%' THEN oportunidades.{cn} ELSE {base_expr} END"
+            base_expr = f"CASE WHEN substr(COALESCE(oportunidades.validacao_motivo, ''), 1, 7) = 'manual:' THEN oportunidades.{cn} ELSE {base_expr} END"
         updates.append(f"{cn} = {base_expr}")
 
     sql_upsert = (

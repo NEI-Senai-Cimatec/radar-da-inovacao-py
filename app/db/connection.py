@@ -36,7 +36,7 @@ def prepare_pg_sql(sql: str, params: Any = None) -> tuple[str, Any]:
                     break
                 j += 1
             end = j if j < n else n - 1
-            out.append(sql[i : end + 1])
+            out.append(sql[i : end + 1].replace("%", "%%"))
             i = end + 1
             continue
         if ch == "?":
