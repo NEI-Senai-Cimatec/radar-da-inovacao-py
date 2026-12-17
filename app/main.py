@@ -25,8 +25,7 @@ _SCHEDULER: AutoCollectionScheduler | None = None
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     global _SCHEDULER
-    db = get_db()
-    init_database(db)
+    get_db()
     _SCHEDULER = AutoCollectionScheduler(
         db_getter=get_db,
         collect_runner=lambda: collect_all_sources(get_db()),
