@@ -355,20 +355,20 @@ def seed_saved_searches(db: Any) -> None:
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     db.execute(
         "INSERT INTO buscas_salvas (nome_busca, query_text, payload_avancado, alerta_ativo, created_at, last_run_at) VALUES (?, ?, ?, ?, ?, ?)",
-        ["QuIIN · Tecnologias Quânticas", CAMPUS_SEARCH_QUERIES["QuIIN"], "{}", True if db.is_postgres else 1, now, now],
+        ["QuIIN · Quantum Industrial Innovation", CAMPUS_SEARCH_QUERIES["QuIIN"], "{}", True if db.is_postgres else 1, now, now],
     )
 
 
 def ensure_campus_saved_searches(db: Any) -> None:
     # Remove as duas buscas quânticas antigas separadas e unifica na busca do QuIIN
-    for legacy_name in ("Tecnologias quânticas", "Comunicação, sensores e computação quântica", "Campus QuIIN"):
+    for legacy_name in ("Tecnologias quânticas", "Comunicação, sensores e computação quântica", "Campus QuIIN", "QuIIN · Tecnologias Quânticas"):
         db.execute("DELETE FROM buscas_salvas WHERE nome_busca = ?", [legacy_name])
 
     existing = {r["nome_busca"]: r["query_text"] for r in db.query("SELECT nome_busca, query_text FROM buscas_salvas")}
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     for nm, q_new in CAMPUS_SEARCH_QUERIES.items():
         if nm == "QuIIN":
-            nome = "QuIIN · Tecnologias Quânticas"
+            nome = "QuIIN · Quantum Industrial Innovation"
         elif nm.startswith("SENAI"):
             nome = nm
         elif nm == "Universidade":
@@ -519,7 +519,7 @@ def init_database(db: Any) -> Any:
         if not has_sources:
             seed_sources(db)
         if already_ready and has_sources:
-            has_quiin = db.query("SELECT 1 AS ok FROM buscas_salvas WHERE nome_busca = 'QuIIN · Tecnologias Quânticas' LIMIT 1")
+            has_quiin = db.query("SELECT 1 AS ok FROM buscas_salvas WHERE nome_busca = 'QuIIN · Quantum Industrial Innovation' LIMIT 1")
             if has_quiin:
                 return db
     else:

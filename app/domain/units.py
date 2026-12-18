@@ -37,12 +37,12 @@ ECO_ORDER = ("QuIIN", "Mar", "Sertão", "Aeroespacial", "Digital", "Park", "Star
 UNIT_META: dict[str, dict[str, Any]] = {
     "QuIIN": {
         "short": "QuIIN",
-        "full": "QuIIN · Instituto de Ciência e Tecnologia Quântica",
+        "full": "QuIIN · Quantum Industrial Innovation",
         "subtab": "QuIIN",
         "tone": "#6D28D9",
         "logo": "unit_logos/quiin.png",
         "eixo_label": "Eixo Temático Quântico",
-        "table_title": "Oportunidades para o QuIIN (Tecnologias Quânticas)",
+        "table_title": "Oportunidades para o QuIIN (Quantum Industrial Innovation)",
         "ideia": ("projeto de PD&I em computação, comunicação ou sensoriamento quântico", "QuIIN (SENAI CIMATEC) + grupo de pesquisa internacional + empresa parceira"),
         "eixos": {
             "Comunicação quântica": r"comunica[cç][aã]o qu[aâ]ntica|quantum communication|qkd|criptografia p[oó]s-qu[aâ]ntica",

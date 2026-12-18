@@ -344,6 +344,14 @@ def cleanup_stale_and_duplicate_opportunities(db: Any) -> dict[str, int]:
                 pass
         if delete_opportunity_by_id(db, loser_id):
             deleted_dups += 1
+            try:
+                db.execute(
+                    "INSERT INTO id_aliases (id_antigo, id_novo, canonical_id, motivo, criado_em) VALUES (?, ?, ?, ?, ?) "
+                    "ON CONFLICT(id_antigo) DO UPDATE SET id_novo = excluded.id_novo, canonical_id = excluded.canonical_id",
+                    [loser_id, keeper_id, keeper_id, "dedup_cleanup", datetime.now().strftime("%Y-%m-%d %H:%M:%S")],
+                )
+            except Exception:
+                pass
 
     return {
         "deleted_junk": deleted_junk,

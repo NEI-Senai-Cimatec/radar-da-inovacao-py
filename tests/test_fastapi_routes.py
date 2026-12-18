@@ -61,5 +61,21 @@ def test_fastapi_routes_and_auth():
         assert any(e["id"] == ev_id for e in client.get("/api/dev/eventos").json()["items"])
         assert client.post("/api/dev/eventos", json={"id": ev_id, "nome": "Congresso Teste Editado"}).status_code == 200
         assert client.delete(f"/api/dev/eventos/{ev_id}").status_code == 200
+
+        # Detail endpoint fallback via id_aliases and direct DB lookup
+        r_det_test = client.post("/api/opportunities/query", json={"filter_status": ""}).json()["rows"]
+        if r_det_test:
+            target_id = r_det_test[0]["id_registro"]
+            assert client.get(f"/api/detail/{target_id}").status_code == 200
+            from app.db import get_db
+            db = get_db()
+            db.execute(
+                "INSERT OR REPLACE INTO id_aliases (id_antigo, id_novo, canonical_id, motivo, criado_em) VALUES (?, ?, ?, ?, ?)",
+                ["legacy_dup_id_test", target_id, target_id, "test", "2026-12-18"],
+            )
+            r_alias = client.get("/api/detail/legacy_dup_id_test")
+            assert r_alias.status_code == 200
+            assert r_alias.json()["id_registro"] == target_id
+            db.execute("DELETE FROM id_aliases WHERE id_antigo = ?", ["legacy_dup_id_test"])
     finally:
         main_app.app.dependency_overrides.clear()

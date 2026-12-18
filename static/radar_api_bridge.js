@@ -1069,6 +1069,52 @@
     else if (pane === "p-dev") await refreshDevAll();
   }
 
+  function buildClientFallbackDetailHtml(r) {
+    if (!r) return "<p>Detalhes temporariamente indisponíveis durante a atualização da base.</p>";
+    var st = r.derived_status || "desconhecido";
+    var stCls = (st === "aberto" || st === "encerrando") ? "ab" : (st === "encerrado" ? "en" : "n");
+    var prazoTxt = r.data_limite_fmt || "Não informado";
+    if (prazoTxt === "Não informado" && (r.prazo_tipo === "continuo" || r.fluxo_continuo)) {
+      prazoTxt = "Fluxo contínuo" + (r.proximo_corte_fmt && r.proximo_corte_fmt !== "Não informado" ? " (próx. corte: " + r.proximo_corte_fmt + ")" : "");
+    }
+    var valDisp = r.valor_display || "Não informado";
+    var openBtn = r.link_url
+      ? '<a class="b p" href="' + esc(r.link_url) + '" target="_blank" rel="noopener" style="text-decoration:none"><i class="fa-solid fa-arrow-up-right-from-square"></i>Abrir edital</a>'
+      : "";
+    var starBtn = '<button type="button" class="b ' + (r.is_tracked ? "on" : "") + '" data-toggle-star="' + esc(r.id_registro) + '">' +
+      (r.is_tracked ? "★ Acompanhando" : "☆ Acompanhar") + "</button>";
+    var campiHtml = (r.eco_units && r.eco_units.length)
+      ? '<div class="camp">' + r.eco_units.map(function (u) { return "<span>" + esc(u) + "</span>"; }).join("") + "</div>"
+      : '<div class="v na">Não informado</div>';
+    return "<h3>" + esc(r.titulo || "") + "</h3>" +
+      '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:8px 0 12px"><span class="tg ' + stCls + '">' + esc(r.status_label || st) + "</span>" +
+      "<b>" + esc(r.score_aderencia || 0) + "%</b> <span class=\"small text-muted\">" + esc(r.aderencia_nivel || "") + "</span></div>" +
+      '<div class="dg">' +
+      '<div><div class="k">Instituição financiadora</div><div class="v">' + esc(r.entidade || "") + "</div></div>" +
+      '<div><div class="k">Tipo de oportunidade</div><div class="v">' + esc(r.tipo_oportunidade || "Não informado") + "</div></div>" +
+      '<div><div class="k">Abrangência</div><div class="v">' + esc(r.abrangencia || "") + "</div></div>" +
+      '<div><div class="k">Prazo de inscrição</div><div class="v">' + esc(prazoTxt) + "</div></div>" +
+      '<div><div class="k">Valor</div><div class="v">' + esc(valDisp) + "</div></div>" +
+      '<div><div class="k">Categoria de pesquisa</div><div class="v">' + esc(r.categoria_pesquisa || "") + "</div></div>" +
+      '<div style="grid-column:1/3"><div class="k">Campi aderentes à chamada</div>' + campiHtml + "</div>" +
+      "</div>" +
+      '<div class="k" style="font-size:10px;font-weight:700;color:#6b7280;margin-top:10px">OBJETO DE FINANCIAMENTO</div>' +
+      '<p style="margin:4px 0 14px;line-height:1.5;color:#1f2937">' + esc(r.objeto_curto || "Não informado") + "</p>" +
+      '<div class="small text-muted mb-2"><i class="fa-solid fa-rotate"></i> Exibindo dados em cache local enquanto a base finaliza a sincronização.</div>' +
+      '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">' + starBtn + openBtn + "</div>";
+  }
+
+  function findCachedOppById(id) {
+    var lists = [STATE.allOpportunities, STATE.lastRows, STATE.lastUnitRows];
+    for (var i = 0; i < lists.length; i++) {
+      var arr = lists[i] || [];
+      for (var j = 0; j < arr.length; j++) {
+        if (String(arr[j].id_registro) === String(id)) return arr[j];
+      }
+    }
+    return null;
+  }
+
   // API compativel com Shiny.setInputValue / Shiny.addCustomMessageHandler usada por auth.js e radar_ui.js
   window.Shiny = {
     shinyapp: {
@@ -1152,11 +1198,27 @@
           return;
         }
         if (name === "v12_open_detail" && value && value.id) {
-          setBusy(true, "Carregando edital...");
-          var det = await apiFetch("/api/detail/" + encodeURIComponent(value.id));
-          if (el("v12_drawer_ui")) el("v12_drawer_ui").innerHTML = det.html || "";
-          emit("radar_open_drawer", {});
-          setBusy(false);
+          var cachedRow = findCachedOppById(value.id);
+          if (cachedRow && el("v12_drawer_ui")) {
+            el("v12_drawer_ui").innerHTML = buildClientFallbackDetailHtml(cachedRow);
+            emit("radar_open_drawer", {});
+          } else {
+            setBusy(true, "Carregando edital...");
+          }
+          try {
+            var ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+            var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, 10000) : null;
+            var det = await apiFetch("/api/detail/" + encodeURIComponent(value.id), ctrl ? { signal: ctrl.signal } : {});
+            if (timer) clearTimeout(timer);
+            if (el("v12_drawer_ui")) el("v12_drawer_ui").innerHTML = det.html || "";
+            emit("radar_open_drawer", {});
+          } catch (detErr) {
+            if (!cachedRow) {
+              throw detErr;
+            }
+          } finally {
+            setBusy(false);
+          }
           return;
         }
         if (name === "v12_toggle_star" && value && value.id) {

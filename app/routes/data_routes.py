@@ -1,6 +1,7 @@
 """Rotas de consulta, filtros, radar SVG, financiadores, detalhe e acompanhamento."""
 from __future__ import annotations
 
+import threading
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -202,8 +203,34 @@ def get_financiadores(view: str = "b", grp: str = "", user: dict[str, Any] = Dep
 def get_detail(id_registro: str, user: dict[str, Any] = Depends(require_user)) -> dict[str, Any]:
     snap = get_portfolio_snapshot()
     row = next((r for r in snap["opportunities"] if str(r.get("id_registro")) == id_registro), None)
+    db = get_db()
     if not row:
-        raise HTTPException(status_code=404, detail="Oportunidade não encontrada.")
+        # Tenta resolver por alias (quando a coleta/limpeza unificou IDs enquanto a aba estava aberta)
+        try:
+            al = db.query("SELECT canonical_id, id_novo FROM id_aliases WHERE id_antigo = ? LIMIT 1", [id_registro])
+            if al:
+                canon = str(al[0].get("canonical_id") or al[0].get("id_novo") or "")
+                if canon:
+                    row = next((r for r in snap["opportunities"] if str(r.get("id_registro")) == canon), None)
+                    id_registro = canon
+        except Exception:
+            pass
+    if not row:
+        # Fallback direto por PK no banco para não depender do cache de portfólio durante coleta
+        try:
+            direct = db.query("SELECT * FROM oportunidades WHERE id_registro = ? LIMIT 1", [id_registro])
+            if direct:
+                from app.domain.adherence import compute_adherence_scores, ensure_nucleus_levels
+                from app.domain.units import enrich_opportunities_v12
+
+                enr = enrich_opportunities_v12(ensure_nucleus_levels(direct))
+                enr = compute_adherence_scores(enr, profile=snap.get("profile") or {}, history_rows=snap.get("history") or [])
+                row = enr[0]
+        except Exception:
+            pass
+    if not row:
+        raise HTTPException(status_code=404, detail="Oportunidade não encontrada (pode ter sido atualizada ou removida pela coleta).")
+
     obj = str(row.get("objeto_display") or row.get("descricao_resumida") or "").strip()
     if needs_pt_translation(obj, str(row.get("idioma") or "")):
         translated = translate_text_pt(obj)
@@ -211,13 +238,18 @@ def get_detail(id_registro: str, user: dict[str, Any] = Depends(require_user)) -
             row["objeto_display"] = translated
             row["descricao_resumida"] = translated
             row["idioma"] = "pt"
-            try:
-                get_db().execute(
-                    "UPDATE oportunidades SET descricao_resumida = ?, idioma = 'pt' WHERE id_registro = ?",
-                    [translated, id_registro],
-                )
-            except Exception:
-                pass
+            # Persiste em background para não bloquear a resposta se o Postgres estiver em escrita pelo GitHub Actions
+            def _bg_save_pt(rid: str = id_registro, txt_pt: str = translated) -> None:
+                try:
+                    get_db().execute(
+                        "UPDATE oportunidades SET descricao_resumida = ?, idioma = 'pt' WHERE id_registro = ?",
+                        [txt_pt, rid],
+                    )
+                except Exception:
+                    pass
+
+            threading.Thread(target=_bg_save_pt, daemon=True).start()
+
     is_tr = id_registro in snap["tracked_ids"]
     return {
         "id_registro": id_registro,
