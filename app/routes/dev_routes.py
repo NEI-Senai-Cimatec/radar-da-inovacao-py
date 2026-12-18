@@ -120,6 +120,7 @@ def list_dev_editais(user: dict[str, Any] = Depends(require_developer)) -> dict[
             "descricao_resumida": r.get("descricao_resumida") or "",
             "campus": r.get("campus") or "",
         })
+    rows.sort(key=lambda x: normalize_text(x.get("titulo") or ""))
     return {"items": rows}
 
 

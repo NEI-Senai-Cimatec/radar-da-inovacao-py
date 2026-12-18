@@ -1,0 +1,41 @@
+name: Keep-Alive Diário (Supabase)
+
+on:
+  schedule:
+    # 12:00 UTC = 09:00 Horário de Brasília (BRT, UTC-3)
+    - cron: "0 12 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  keepalive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Ping no Supabase REST API
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_ANON_KEY" ]; then
+            echo "::error::Secrets SUPABASE_URL e SUPABASE_ANON_KEY são obrigatórios para manter o Supabase ativo."
+            exit 1
+          fi
+          curl -sfS "${SUPABASE_URL%/}/rest/v1/fontes_financiamento?select=id_fonte&limit=1" \
+            -H "apikey: ${SUPABASE_ANON_KEY}" \
+            -H "Authorization: Bearer ${SUPABASE_ANON_KEY}"
+          echo ""
+          echo "Supabase respondeu com sucesso."
+
+      - name: Ping opcional no Vercel (/api/health)
+        env:
+          APP_URL: ${{ secrets.APP_URL }}
+        run: |
+          if [ -n "$APP_URL" ]; then
+            curl -sfS "${APP_URL%/}/api/health" || echo "::warning::Não foi possível pingar APP_URL/api/health."
+          else
+            echo "APP_URL não configurado (opcional — Vercel não hiberna como o Supabase)."
+          fi

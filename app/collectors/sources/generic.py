@@ -11,6 +11,7 @@ from app.collectors.transport import (
     extract_detail_bundle,
     extract_keywords_simple,
     extract_pdf_links,
+    extract_text_from_pdf_url,
     make_base_record,
     make_id,
     parse_money_text,
@@ -110,15 +111,27 @@ def collect_generic_official(source_row: dict[str, Any], max_pages: int = 3, max
 
     records: list[dict[str, Any]] = []
     seen_urls: set[str] = set()
+    pais = source_row.get("pais") or "Brasil"
     for c in all_cands:
         u = c["url"]
         if u in seen_urls:
             continue
         seen_urls.add(u)
         is_pdf = u.lower().endswith(".pdf") or bool(c.get("pdf"))
-        bun = extract_detail_bundle(u, fallback_title=c["titulo"], use_browser_fallback=False) if not is_pdf else {
-            "ok": True, "url": u, "title": c["titulo"], "summary": c["summary"], "text": c["summary"], "pdfs": [u], "deadline": None
-        }
+        if is_pdf:
+            ptxt = extract_text_from_pdf_url(u, max_pages=20)
+            combined = f"{c['summary']}\n\n{ptxt}".strip() if ptxt else c["summary"]
+            bun = {
+                "ok": True,
+                "url": u,
+                "title": c["titulo"],
+                "summary": c["summary"],
+                "text": combined[:45000],
+                "pdfs": [u],
+                "deadline": None,
+            }
+        else:
+            bun = extract_detail_bundle(u, fallback_title=c["titulo"], use_browser_fallback=False, pais_origem=pais)
         if not bun.get("ok"):
             continue
         full_txt = bun.get("text") or c["summary"]
@@ -127,13 +140,13 @@ def collect_generic_official(source_row: dict[str, Any], max_pages: int = 3, max
         records.append(make_base_record(
             id_registro=make_id(sid, u, bun.get("title") or c["titulo"]),
             entidade=ent,
-            pais_origem=source_row.get("pais") or "Brasil",
+            pais_origem=pais,
             titulo=(bun.get("title") or c["titulo"])[:300],
             descricao_resumida=(bun.get("summary") or c["summary"])[:700],
             descricao_completa=full_txt[:4000],
             palavras_chave=extract_keywords_simple(full_txt),
             instituicao_financiadora=source_row.get("nome_fonte") or ent,
-            valor_financiado=parse_money_text(full_txt),
+            valor_financiado=parse_money_text(full_txt, pais_origem=pais),
             data_publicacao=pub.isoformat() if pub else None,
             data_limite=dl,
             status_oportunidade="aberto" if (dl and dl >= status_today().isoformat()) else "desconhecido",
@@ -141,7 +154,7 @@ def collect_generic_official(source_row: dict[str, Any], max_pages: int = 3, max
             link_detalhe=bun.get("url") or u,
             link_documento_pdf=(bun.get("pdfs") or [None])[0],
             idioma=source_row.get("idioma") or "pt",
-            texto_bruto=full_txt[:30000],
+            texto_bruto=full_txt[:40000],
             fonte_oficial=sid,
         ))
         if len(records) >= max_records:

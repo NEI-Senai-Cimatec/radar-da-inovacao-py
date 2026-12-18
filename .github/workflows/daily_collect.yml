@@ -1,0 +1,99 @@
+name: Coleta Diária de Editais (00h Brasília)
+
+on:
+  schedule:
+    # 03:00 UTC = 00:00 Horário de Brasília (BRT, UTC-3)
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+    inputs:
+      sources:
+        description: "IDs das fontes separados por vírgula (vazio = todas as fontes)"
+        required: false
+        default: ""
+      use_ai:
+        description: "Ativar enriquecimento por IA durante a coleta?"
+        type: choice
+        options: ["auto", "true", "false"]
+        default: "auto"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: daily-collect-qfunding
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout do repositório
+        uses: actions/checkout@v4
+
+      - name: Configurar Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Instalar dependências de sistema (OCR em imagens e Chromium)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y tesseract-ocr tesseract-ocr-por tesseract-ocr-eng
+
+      - name: Instalar dependências Python
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          playwright install chromium
+          playwright install-deps chromium
+
+      - name: Validar Secrets obrigatórios
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+        run: |
+          if [ -z "$DATABASE_URL" ]; then
+            echo "::error::Secret DATABASE_URL não configurado. Adicione DATABASE_URL em Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+          if [ -z "$SUPABASE_URL" ]; then
+            echo "::warning::Secret SUPABASE_URL não configurado (opcional quando DATABASE_URL está definido)."
+          fi
+
+      - name: Executar coleta automática completa
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          AI_PROVIDER: ${{ secrets.AI_PROVIDER }}
+          AI_MODEL: ${{ secrets.AI_MODEL }}
+          AI_API_KEY: ${{ secrets.AI_API_KEY }}
+          AI_API_URL: ${{ secrets.AI_API_URL }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          EU_API_PROXY_URL: ${{ secrets.EU_API_PROXY_URL }}
+          SCRAPE_WORKERS: "4"
+          AUTO_SCHEDULER_ENABLED: "false"
+        run: |
+          ARGS="--max-pages 5 --max-records 25"
+          SRC="${{ inputs.sources }}"
+          if [ -n "$SRC" ]; then
+            ARGS="$ARGS --sources $SRC"
+          fi
+          USE_AI_MODE="${{ inputs.use_ai || 'auto' }}"
+          if [ "$USE_AI_MODE" = "true" ]; then
+            ARGS="$ARGS --use-ai"
+          elif [ "$USE_AI_MODE" = "auto" ]; then
+            if [ -n "$AI_API_KEY" ] || [ -n "$GEMINI_API_KEY" ] || [ -n "$GROQ_API_KEY" ] || [ -n "$OPENAI_API_KEY" ] || [ -n "$OPENROUTER_API_KEY" ] || [ -n "$DEEPSEEK_API_KEY" ]; then
+              ARGS="$ARGS --use-ai"
+            fi
+          fi
+          echo "Executando: python tools/auto_collect.py $ARGS"
+          python tools/auto_collect.py $ARGS

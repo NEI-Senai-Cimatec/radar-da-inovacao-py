@@ -20,6 +20,7 @@ from app.collectors.transport import (
     get_eu_api_base_url,
     make_base_record,
     make_id,
+    parse_money_text,
     safe_request_page,
 )
 from app.domain.schedule import extract_submission_deadline_strict
@@ -333,12 +334,23 @@ def collect_esa_solutions(source_row: dict[str, Any], max_pages: int = 5, max_re
         struct_txt = extract_structured_page_text(det["html"])
         pdfs = extract_pdf_links(det["html"], fin_u)
         dl = extract_submission_deadline_strict(struct_txt)
+        val_eur = parse_money_text(struct_txt, pais_origem="Europa")
         is_fc = bool(re.search(r"open call for proposals|always open invitation|open continuously|continuous submission", f"{ttl} {struct_txt[:1500]}", re.IGNORECASE))
-        if dl is None and not is_fc and pdfs and not re.search(r"letter of support|brochure", pdfs[0], re.IGNORECASE):
-            ptxt = extract_text_from_pdf_url(pdfs[0], max_pages=10)
-            if ptxt:
-                dl = extract_submission_deadline_strict(ptxt)
-                struct_txt = f"{struct_txt}\n\n{ptxt[:20000]}"
+        # Inspeciona PDFs anexos sempre que prazo (não contínuo) OU valor ainda não foram encontrados
+        if (dl is None and not is_fc) or val_eur is None:
+            for pdf_u in pdfs[:3]:
+                if re.search(r"letter of support", pdf_u, re.IGNORECASE):
+                    continue
+                ptxt = extract_text_from_pdf_url(pdf_u, max_pages=15)
+                if not ptxt:
+                    continue
+                struct_txt = f"{struct_txt}\n\n[Documento PDF]: {ptxt[:20000]}"
+                if dl is None:
+                    dl = extract_submission_deadline_strict(ptxt)
+                if val_eur is None:
+                    val_eur = parse_money_text(ptxt, pais_origem="Europa")
+                if (dl is not None or is_fc) and val_eur is not None:
+                    break
         records.append(make_base_record(
             id_registro=make_id("esa_solutions", fin_u, ttl),
             entidade="ESA Solutions",
@@ -348,6 +360,7 @@ def collect_esa_solutions(source_row: dict[str, Any], max_pages: int = 5, max_re
             descricao_completa=struct_txt[:4000],
             tipo_oportunidade="Fomento à pesquisa",
             instituicao_financiadora="European Space Agency (ESA)",
+            valor_financiado=val_eur,
             moeda="EUR",
             data_limite=dl.isoformat() if dl else None,
             fluxo_continuo=1 if (is_fc and dl is None) else 0,

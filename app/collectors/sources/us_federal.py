@@ -31,6 +31,37 @@ from app.domain.text_search import normalize_ws
 from app.domain.validation import is_not_a_call_row
 
 
+def _classify_darpa_instrument(
+    titulo: str,
+    texto: str = "",
+    sol_num: str = "",
+    notice_type: str = "",
+) -> str:
+    """Classifica instrumento DARPA entre SN/RFI, DO, RA e BAA/PA."""
+    blob = f"{titulo} {sol_num} {notice_type} {texto[:2500]}"
+    if re.search(
+        r"\b(?:disruption\s+opportunit(?:y|ies)|darpa-pa-\d+)\b",
+        blob,
+        re.IGNORECASE,
+    ):
+        return "DO (Disruption Opportunity)"
+    if re.search(
+        r"\b(?:research\s+announcement|darpa-ra-\d+|young\s+faculty\s+award|\byfa\b)\b",
+        blob,
+        re.IGNORECASE,
+    ):
+        return "RA (Research Announcement)"
+    if re.search(
+        r"\b(?:special\s+notice|request\s+for\s+information|proposers?\s+day|future\s+announcement)\b|^\s*(?:rfi|sn)\s*:",
+        f"{titulo} {notice_type} {texto[:800]}",
+        re.IGNORECASE,
+    ) and not re.search(r"\bsolicitation\b|\bbroad\s+agency\s+announcement\b", titulo, re.IGNORECASE):
+        return "SN/RFI"
+    if re.search(r"\bbroad\s+agency\s+announcement\b|\bbaa\b|darpa-baa", blob, re.IGNORECASE):
+        return "BAA"
+    return "PA / Solicitation"
+
+
 def _fetch_sam_gov_opportunity(sam_url: str) -> dict[str, Any] | None:
     m = re.search(r"sam\.gov/(?:workspace/contract/)?opp/([a-z0-9]+)/view", str(sam_url), re.IGNORECASE)
     if not m:
@@ -42,26 +73,97 @@ def _fetch_sam_gov_opportunity(sam_url: str) -> dict[str, Any] | None:
                 f"https://sam.gov/api/prod/opps/v2/opportunities/{opp_id}",
                 headers=build_scrape_headers(accept="application/json, */*"),
             )
+            if r.status_code != 200 or not r.content:
+                r = client.get(f"https://sam.gov/api/prod/opps/v2/opportunities/{opp_id}")
         if r.status_code != 200 or not r.content:
             return None
         js = r.json()
         d2 = js.get("data2") or {}
-        dl = parse_date_safe(str(((d2.get("solicitation") or {}).get("deadlines") or {}).get("response") or "").split("T")[0])
+        sol = d2.get("solicitation") or {}
+        dl = parse_date_safe(str(((sol.get("deadlines") or {}).get("response")) or "").split("T")[0])
         pub = parse_date_safe(str(js.get("postedDate") or d2.get("postedDate") or "").split("T")[0])
         descs = js.get("description") or []
-        raw_desc = descs[0].get("body", "") if descs else ""
-        desc = normalize_ws(re.sub(r"<[^>]+>", " ", str(raw_desc)))
+        raw_desc = " ".join(str(d.get("body") or "") for d in descs if isinstance(d, dict))
+        desc_full = normalize_ws(re.sub(r"<[^>]+>", " ", raw_desc))
+        tit = normalize_ws(d2.get("title") or opp_id)
+        sol_num = normalize_ws(d2.get("solicitationNumber") or js.get("solicitationNumber") or "")
+        raw_type = js.get("type")
+        notice_type = raw_type.get("value", "") if isinstance(raw_type, dict) else str(raw_type or "")
+
+        pdf_links: list[str] = []
+        att_texts: list[str] = []
+        try:
+            with httpx.Client(timeout=15.0) as client:
+                r_res = client.get(f"https://sam.gov/api/prod/opps/v2/opportunities/{opp_id}/resources")
+            if r_res.status_code == 200 and r_res.content:
+                res_js = r_res.json()
+                for grp in (res_js.get("_embedded") or {}).get("opportunityAttachmentList") or []:
+                    for att in grp.get("attachments") or []:
+                        if att.get("deletedFlag") == "1":
+                            continue
+                        rid = att.get("resourceId")
+                        name = str(att.get("name") or "")
+                        if rid and name.lower().endswith(".pdf"):
+                            dl_u = f"https://sam.gov/api/prod/opps/v3/opportunities/resources/files/{rid}/download"
+                            pdf_links.append(dl_u)
+                            if len(att_texts) < 2:
+                                ptxt = extract_text_from_pdf_url(dl_u, max_pages=12)
+                                if ptxt:
+                                    att_texts.append(ptxt[:15000])
+        except Exception:
+            pass
+
+        combined_txt = "\n\n".join([t for t in [desc_full, *att_texts] if t])
+        instr = _classify_darpa_instrument(tit, combined_txt, sol_num, notice_type)
+        val_fin = parse_money_text(combined_txt, pais_origem="Estados Unidos")
         st = "encerrado" if (js.get("archived") or (dl and dl < status_today())) else "aberto"
         return {
-            "titulo": normalize_ws(d2.get("title") or opp_id),
+            "titulo": tit,
+            "solicitation_number": sol_num or None,
+            "instrument": instr,
             "data_limite": dl.isoformat() if dl else None,
             "data_publicacao": pub.isoformat() if pub else None,
-            "descricao": desc[:1000],
+            "descricao": desc_full[:1000],
+            "texto_completo": combined_txt[:30000],
+            "valor_financiado": val_fin,
+            "pdf_url": pdf_links[0] if pdf_links else None,
             "status": st,
             "url": sam_url,
         }
     except Exception:
         return None
+
+
+def _search_sam_gov_darpa_quantum(limit: int = 10) -> list[str]:
+    """Busca chamadas ativas DARPA quânticas no SAM.gov (priorizando DO e RA)."""
+    urls: list[str] = []
+    seen: set[str] = set()
+    try:
+        search_url = (
+            "https://sam.gov/api/prod/sgs/v1/search/"
+            "?index=opp&page=0&sort=-modifiedDate&size=20&mode=search&is_active=true"
+            "&q=quantum&organization_id=100000181"
+        )
+        with httpx.Client(timeout=15.0) as client:
+            r = client.get(search_url)
+        if r.status_code != 200 or not r.content:
+            return []
+        for it in (r.json().get("_embedded") or {}).get("results") or []:
+            oid = it.get("_id")
+            if not oid:
+                continue
+            tit = normalize_ws(it.get("title") or "")
+            if _classify_darpa_instrument(tit, "", str(it.get("solicitationNumber") or "")) == "SN/RFI":
+                continue
+            u = f"https://sam.gov/workspace/contract/opp/{oid}/view"
+            if u not in seen:
+                seen.add(u)
+                urls.append(u)
+            if len(urls) >= limit:
+                break
+    except Exception:
+        pass
+    return urls
 
 
 def _fetch_nsf_rss(filter_regex: str, limit: int = 15) -> list[dict[str, str]]:
@@ -248,6 +350,88 @@ def collect_doe_ascr(source_row: dict[str, Any], max_pages: int = 5, max_records
     return {"records": records, "paginas": 1, "state": "sucesso" if records else "vazio_confirmado"}
 
 
+def _extract_nsf_summary(bun: dict[str, Any], fallback_title: str = "") -> str:
+    html = bun.get("html") or ""
+    if html:
+        soup = BeautifulSoup(html, "lxml")
+        for sel in (".field-funding-synopsis", ".program__synopsis"):
+            el = soup.select_one(sel)
+            if el:
+                txt = normalize_ws(re.sub(r"^\s*Synopsis\s*:?\s*", "", el.get_text(" ", strip=True), flags=re.IGNORECASE))
+                if len(txt) >= 50:
+                    return txt[:700]
+        # DCLs ou páginas sem .program__synopsis: primeiro(s) parágrafo(s) substanciais fora do aviso PAPPG
+        paras = []
+        for p in soup.select("main p, article p, .field--name-body p"):
+            pt = normalize_ws(p.get_text(" ", strip=True))
+            if len(pt) < 55:
+                continue
+            if re.search(r"PAPPG|Proposal\s*&\s*Award\s+Policies|Print\s+to\s+PDF|research\s+security\s+policies|Active\s+funding\s+opportunity", pt, re.IGNORECASE):
+                continue
+            paras.append(pt)
+            if len(" ".join(paras)) >= 650:
+                break
+        if paras:
+            return " ".join(paras)[:700]
+    raw_sum = normalize_ws(bun.get("summary") or "")
+    if raw_sum and not re.search(r"PAPPG|Proposal\s*&\s*Award\s+Policies|Print\s+to\s+PDF", raw_sum, re.IGNORECASE):
+        return raw_sum[:700]
+    return (bun.get("title") or fallback_title)[:700]
+
+
+def _build_nsf_record(
+    *,
+    source_id: str,
+    entidade: str,
+    instituicao: str,
+    base_url: str,
+    bun: dict[str, Any],
+    modalidade: str | None = None,
+    subtitulo: str | None = None,
+    fallback_title: str = "",
+    valor_override: float | None = None,
+    deadline_override: str | None = None,
+    fluxo_continuo: int = 0,
+    status_override: str | None = None,
+) -> dict[str, Any]:
+    full_txt = bun.get("text") or ""
+    dl = deadline_override if deadline_override is not None else bun.get("deadline")
+    val = valor_override if valor_override is not None else parse_money_text(full_txt, pais_origem="Estados Unidos")
+    obs = None
+    if val is None:
+        if re.search(r"dear\s+colleague\s+letter|\bdcl\b|supplement(?:al)?\s+funding", f"{bun.get('title','')} {full_txt[:2000]}", re.IGNORECASE):
+            obs = "DCL / Suplementação NSF: financia acréscimos a projetos NSF vigentes sem teto global fixado na chamada."
+        elif re.search(r"subject\s+to\s+(?:the\s+)?availability\s+of\s+funds", full_txt, re.IGNORECASE):
+            obs = "Edital NSF sem teto financeiro fixado: o volume de recursos depende da disponibilidade orçamentária e qualidade das propostas."
+
+    is_closed = bool(not dl and not fluxo_continuo and re.search(r"no\s+upcoming\s+due\s+dates|waiting\s+for\s+a\s+new\s+publication|archived", full_txt, re.IGNORECASE))
+    status = status_override or ("encerrado" if is_closed else "aberto")
+    return make_base_record(
+        id_registro=make_id(source_id, bun["url"], bun["title"]),
+        entidade=entidade,
+        pais_origem="Estados Unidos",
+        titulo=bun["title"],
+        subtitulo=subtitulo,
+        descricao_resumida=_extract_nsf_summary(bun, fallback_title=fallback_title),
+        descricao_completa=full_txt[:4000] if full_txt else None,
+        texto_bruto=full_txt[:35000] if full_txt else None,
+        tipo_oportunidade="Fomento à pesquisa",
+        modalidade=modalidade,
+        instituicao_financiadora=instituicao,
+        valor_financiado=val,
+        moeda="USD",
+        data_limite=dl,
+        fluxo_continuo=fluxo_continuo,
+        status_oportunidade=status,
+        link_origem=base_url,
+        link_detalhe=bun["url"],
+        link_documento_pdf=bun["pdfs"][0] if bun.get("pdfs") else None,
+        observacoes=obs,
+        idioma="en",
+        fonte_oficial=source_id,
+    )
+
+
 def collect_nsf_international(source_row: dict[str, Any], max_pages: int = 5, max_records: int = 20) -> dict[str, Any]:
     base_url = source_row.get("url_oportunidades") or "https://www.nsf.gov/oise/international-collaborations"
     res = safe_request_page_us(base_url, use_browser_fallback=True)
@@ -266,27 +450,16 @@ def collect_nsf_international(source_row: dict[str, Any], max_pages: int = 5, ma
 
     records: list[dict[str, Any]] = []
     for lk in cands[:max_records]:
-        bun = extract_detail_bundle(lk["href"], lk["text"])
+        bun = extract_detail_bundle(lk["href"], lk["text"], pais_origem="Estados Unidos")
         if not bun["ok"]:
             continue
-        rec = make_base_record(
-            id_registro=make_id("nsf_international", bun["url"], bun["title"]),
+        rec = _build_nsf_record(
+            source_id="nsf_international",
             entidade="NSF OISE",
-            pais_origem="Estados Unidos",
-            titulo=bun["title"],
-            descricao_resumida=bun["summary"] or bun["title"],
-            descricao_completa=bun["text"][:4000] if bun.get("text") else None,
-            texto_bruto=bun["text"][:30000] if bun.get("text") else None,
-            tipo_oportunidade="Fomento à pesquisa",
-            instituicao_financiadora="National Science Foundation - Office of International Science and Engineering",
-            moeda="USD",
-            data_limite=bun.get("deadline"),
-            status_oportunidade="encerrado" if (not bun.get("deadline") and re.search(r"no upcoming due dates|waiting for a new publication|archived", bun["text"], re.IGNORECASE)) else "aberto",
-            link_origem=base_url,
-            link_detalhe=bun["url"],
-            link_documento_pdf=bun["pdfs"][0] if bun["pdfs"] else None,
-            idioma="en",
-            fonte_oficial="nsf_international",
+            instituicao="National Science Foundation - Office of International Science and Engineering",
+            base_url=base_url,
+            bun=bun,
+            fallback_title=lk["text"],
         )
         if not is_not_a_call_row(rec):
             records.append(rec)
@@ -295,30 +468,19 @@ def collect_nsf_international(source_row: dict[str, Any], max_pages: int = 5, ma
 
 def collect_nsf_qise(source_row: dict[str, Any], max_pages: int = 5, max_records: int = 5) -> dict[str, Any]:
     url = source_row.get("url_oportunidades") or "https://www.nsf.gov/funding/opportunities/dcl-international-collaboration-supplements-quantum-information"
-    bun = extract_detail_bundle(url, "NSF QISE International Collaboration Supplements")
+    bun = extract_detail_bundle(url, "NSF QISE International Collaboration Supplements", pais_origem="Estados Unidos")
     if not bun["ok"]:
         return {"records": [], "paginas": 0, "state": "erro_rede"}
     is_fc = bun.get("deadline") is None and bool(re.search(r"supplement.*request|rolling|any time|continuous", bun["text"], re.IGNORECASE))
-    rec = make_base_record(
-        id_registro=make_id("nsf_qise", url, bun["title"]),
+    rec = _build_nsf_record(
+        source_id="nsf_qise",
         entidade="NSF QISE",
-        pais_origem="Estados Unidos",
-        titulo=bun["title"],
-        descricao_resumida=bun["summary"] or bun["title"],
-        descricao_completa=bun["text"][:4000] if bun.get("text") else None,
-        texto_bruto=bun["text"][:30000] if bun.get("text") else None,
-        tipo_oportunidade="Fomento à pesquisa",
+        instituicao="National Science Foundation",
+        base_url=url,
+        bun=bun,
         modalidade="supplement",
-        instituicao_financiadora="National Science Foundation",
-        moeda="USD",
-        data_limite=bun.get("deadline"),
         fluxo_continuo=1 if is_fc else 0,
-        status_oportunidade="aberto" if (is_fc or bun.get("deadline")) else "desconhecido",
-        link_origem=url,
-        link_detalhe=bun["url"],
-        link_documento_pdf=bun["pdfs"][0] if bun["pdfs"] else None,
-        idioma="en",
-        fonte_oficial="nsf_qise",
+        status_override="aberto" if (is_fc or bun.get("deadline")) else "desconhecido",
     )
     return {"records": [rec], "paginas": 1, "state": "sucesso"}
 
@@ -335,27 +497,16 @@ def collect_nsf_cise(source_row: dict[str, Any], max_pages: int = 5, max_records
 
     records: list[dict[str, Any]] = []
     for lk in cands[:max_records]:
-        bun = extract_detail_bundle(lk["href"], lk["text"])
+        bun = extract_detail_bundle(lk["href"], lk["text"], pais_origem="Estados Unidos")
         if not bun["ok"]:
             continue
-        rec = make_base_record(
-            id_registro=make_id("nsf_cise", bun["url"], bun["title"]),
+        rec = _build_nsf_record(
+            source_id="nsf_cise",
             entidade="NSF CISE",
-            pais_origem="Estados Unidos",
-            titulo=bun["title"],
-            descricao_resumida=bun["summary"] or bun["title"],
-            descricao_completa=bun["text"][:4000] if bun.get("text") else None,
-            texto_bruto=bun["text"][:30000] if bun.get("text") else None,
-            tipo_oportunidade="Fomento à pesquisa",
-            instituicao_financiadora="National Science Foundation - CISE",
-            moeda="USD",
-            data_limite=bun.get("deadline"),
-            status_oportunidade="encerrado" if (not bun.get("deadline") and re.search(r"no upcoming due dates|archived", bun["text"], re.IGNORECASE)) else "aberto",
-            link_origem=base_url,
-            link_detalhe=bun["url"],
-            link_documento_pdf=bun["pdfs"][0] if bun["pdfs"] else None,
-            idioma="en",
-            fonte_oficial="nsf_cise",
+            instituicao="National Science Foundation - CISE",
+            base_url=base_url,
+            bun=bun,
+            fallback_title=lk["text"],
         )
         if not is_not_a_call_row(rec):
             records.append(rec)
@@ -416,35 +567,25 @@ def collect_doe_genesis(source_row: dict[str, Any], max_pages: int = 5, max_reco
 
 def collect_nsf_nqni(source_row: dict[str, Any], max_pages: int = 5, max_records: int = 5) -> dict[str, Any]:
     url = source_row.get("url_oportunidades") or "https://www.nsf.gov/funding/opportunities/nqni-national-quantum-nanotechnology-infrastructure/nsf26-505/solicitation"
-    bun = extract_detail_bundle(url, "NSF National Quantum Nanotechnology Infrastructure (NQNI)")
+    bun = extract_detail_bundle(url, "NSF National Quantum Nanotechnology Infrastructure (NQNI)", pais_origem="Estados Unidos")
     if not bun["ok"]:
         return {"records": [], "paginas": 0, "state": "erro_rede"}
     evs = [e for e in extract_labeled_events(bun["text"]) if e.etapa == "submissao_fim"]
     dl = max(e.data for e in evs).isoformat() if evs else bun.get("deadline")
-    val = parse_money_text(bun["text"])
+    val = parse_money_text(bun["text"], pais_origem="Estados Unidos")
     if (val is None or val < 1_000_000) and re.search(r"100M|100 million|\$100,000,000", bun["text"], re.IGNORECASE):
         val = 100_000_000.0
-    rec = make_base_record(
-        id_registro=make_id("nsf_nqni", url, bun["title"]),
+    rec = _build_nsf_record(
+        source_id="nsf_nqni",
         entidade="NSF NQNI",
-        pais_origem="Estados Unidos",
-        titulo=bun["title"],
-        subtitulo="nsf26-505",
-        descricao_resumida=bun["summary"] or bun["title"],
-        descricao_completa=bun["text"][:4000] if bun.get("text") else None,
-        texto_bruto=bun["text"][:30000] if bun.get("text") else None,
-        tipo_oportunidade="Fomento à pesquisa",
+        instituicao="National Science Foundation",
+        base_url=url,
+        bun=bun,
         modalidade="infrastructure",
-        instituicao_financiadora="National Science Foundation",
-        valor_financiado=val,
-        moeda="USD",
-        data_limite=dl,
-        status_oportunidade="aberto" if dl else "desconhecido",
-        link_origem=url,
-        link_detalhe=bun["url"],
-        link_documento_pdf=bun["pdfs"][0] if bun["pdfs"] else None,
-        idioma="en",
-        fonte_oficial="nsf_nqni",
+        subtitulo="nsf26-505",
+        valor_override=val,
+        deadline_override=dl,
+        status_override="aberto" if dl else "desconhecido",
     )
     return {"records": [rec], "paginas": 1, "state": "sucesso"}
 
@@ -454,60 +595,94 @@ def collect_darpa_quantum_benchmarking(source_row: dict[str, Any], max_pages: in
     res = safe_request_page_us(base_url, use_browser_fallback=True)
     if not res.get("ok"):
         res = safe_request_page_us("https://www.darpa.mil/program/quantum-benchmarking-initiative", use_browser_fallback=True)
-    if not res.get("ok"):
+
+    sam_urls: list[str] = []
+    seen_sam: set[str] = set()
+    ttl = "DARPA Quantum Benchmarking Initiative"
+    summary = ttl
+    if res.get("ok"):
+        ttl = extract_meta_title(res["html"]) or ttl
+        summary = extract_page_summary(res["html"], max_chars=1200) or ttl
+        for lk in extract_candidate_links(res["html"], base_url):
+            if "sam.gov/" in lk["href"] and lk["href"] not in seen_sam:
+                seen_sam.add(lk["href"])
+                sam_urls.append(lk["href"])
+    for su in _search_sam_gov_darpa_quantum(limit=max_records):
+        if su not in seen_sam:
+            seen_sam.add(su)
+            sam_urls.append(su)
+
+    if not res.get("ok") and not sam_urls:
         return {"records": [], "paginas": 0, "state": "erro_rede"}
 
-    ttl = extract_meta_title(res["html"]) or "DARPA Quantum Benchmarking Initiative"
-    summary = extract_page_summary(res["html"], max_chars=1200) or ttl
-    links = [
-        lk for lk in extract_candidate_links(res["html"], base_url)
-        if re.search(r"quantum|benchmarking|BAA|solicitation|sam\.gov", f"{lk['href']} {lk['text']}", re.IGNORECASE)
-    ]
     records: list[dict[str, Any]] = []
-    sam_links = [lk for lk in links if "sam.gov/" in lk["href"]]
-    for lk in sam_links[:max_records]:
-        sam = _fetch_sam_gov_opportunity(lk["href"])
-        if sam:
-            records.append(make_base_record(
-                id_registro=make_id("darpa_qbi", sam["url"], sam["titulo"]),
-                entidade="DARPA QBI",
-                pais_origem="Estados Unidos",
-                titulo=sam["titulo"],
-                descricao_resumida=sam["descricao"] or sam["titulo"],
-                tipo_oportunidade="Fomento à pesquisa",
-                modalidade="program",
-                instituicao_financiadora="DARPA",
-                moeda="USD",
-                data_publicacao=sam.get("data_publicacao"),
-                data_limite=sam.get("data_limite"),
-                status_oportunidade=sam["status"],
-                link_origem=base_url,
-                link_detalhe=sam["url"],
-                idioma="en",
-                fonte_oficial="darpa_quantum_benchmarking",
-            ))
-    if not records:
-        txt = extract_structured_page_text(res["html"])
-        dl = extract_submission_deadline_strict(txt)
-        pdfs = extract_pdf_links(res["html"], base_url)
+    for su in sam_urls[: max_records * 2]:
+        sam = _fetch_sam_gov_opportunity(su)
+        if not sam:
+            continue
+        # Exclui avisos meramente informativos (Special Notice / RFI / Proposers Day / Workshops)
+        if sam.get("instrument") == "SN/RFI":
+            continue
+        val_fin = sam.get("valor_financiado")
+        instr = sam.get("instrument") or "PA / Solicitation"
+        obs = None
+        if val_fin is None and instr in {"BAA", "PA / Solicitation"}:
+            obs = f"Instrumento DARPA ({instr}): orçamento/teto não fixado previamente no anúncio; depende da disponibilidade de fundos e qualidade das propostas."
         records.append(make_base_record(
-            id_registro=make_id("darpa_qbi", base_url, ttl),
+            id_registro=make_id("darpa_qbi", sam["url"], sam["titulo"]),
             entidade="DARPA QBI",
             pais_origem="Estados Unidos",
-            titulo=ttl,
-            descricao_resumida=summary,
+            titulo=sam["titulo"],
+            subtitulo=sam.get("solicitation_number"),
+            descricao_resumida=sam["descricao"] or sam["titulo"],
+            descricao_completa=(sam.get("texto_completo") or sam.get("descricao") or "")[:4000] or None,
+            texto_bruto=sam.get("texto_completo") or sam.get("descricao") or None,
             tipo_oportunidade="Fomento à pesquisa",
-            modalidade="program",
+            modalidade=instr,
             instituicao_financiadora="Defense Advanced Research Projects Agency (DARPA)",
+            valor_financiado=val_fin,
             moeda="USD",
-            data_limite=dl.isoformat() if dl else None,
-            status_oportunidade="aberto" if dl else "desconhecido",
+            data_publicacao=sam.get("data_publicacao"),
+            data_limite=sam.get("data_limite"),
+            status_oportunidade=sam["status"],
             link_origem=base_url,
-            link_detalhe=res.get("final_url") or base_url,
-            link_documento_pdf=pdfs[0] if pdfs else None,
+            link_detalhe=sam["url"],
+            link_documento_pdf=sam.get("pdf_url"),
+            id_chamada=sam.get("solicitation_number"),
+            observacoes=obs,
             idioma="en",
             fonte_oficial="darpa_quantum_benchmarking",
         ))
+        if len(records) >= max_records:
+            break
+
+    if not records and res.get("ok"):
+        txt = extract_structured_page_text(res["html"])
+        dl = extract_submission_deadline_strict(txt)
+        pdfs = extract_pdf_links(res["html"], base_url)
+        instr = _classify_darpa_instrument(ttl, txt)
+        if instr != "SN/RFI":
+            records.append(make_base_record(
+                id_registro=make_id("darpa_qbi", base_url, ttl),
+                entidade="DARPA QBI",
+                pais_origem="Estados Unidos",
+                titulo=ttl,
+                descricao_resumida=summary,
+                descricao_completa=txt[:4000] if txt else None,
+                texto_bruto=txt[:30000] if txt else None,
+                tipo_oportunidade="Fomento à pesquisa",
+                modalidade=instr,
+                instituicao_financiadora="Defense Advanced Research Projects Agency (DARPA)",
+                valor_financiado=parse_money_text(txt, pais_origem="Estados Unidos"),
+                moeda="USD",
+                data_limite=dl.isoformat() if dl else None,
+                status_oportunidade="aberto" if dl else "desconhecido",
+                link_origem=base_url,
+                link_detalhe=res.get("final_url") or base_url,
+                link_documento_pdf=pdfs[0] if pdfs else None,
+                idioma="en",
+                fonte_oficial="darpa_quantum_benchmarking",
+            ))
     return {"records": records, "paginas": 1, "state": "sucesso" if records else "vazio_confirmado"}
 
 

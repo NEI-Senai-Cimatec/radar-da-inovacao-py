@@ -4,13 +4,15 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import shutil
 import socket
+import subprocess
 import tempfile
 import threading
 import time
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote, urljoin, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urljoin, urlsplit
 
 import fitz  # PyMuPDF
 import httpx
@@ -225,6 +227,55 @@ def eu_api_request(url: str, body_data: str, timeout: float = 60.0, languages: s
     return None
 
 
+def _has_ocr() -> bool:
+    if shutil.which("tesseract"):
+        return True
+    try:
+        import pytesseract  # noqa: F401
+        return True
+    except Exception:
+        return False
+
+
+def _ocr_image_bytes(raw_bytes: bytes) -> str:
+    if not raw_bytes or not _has_ocr():
+        return ""
+    try:
+        import pytesseract
+        from PIL import Image
+        import io
+
+        img = Image.open(io.BytesIO(raw_bytes))
+        for lang in ("por+eng", "eng"):
+            try:
+                txt = pytesseract.image_to_string(img, lang=lang)
+                if txt and txt.strip():
+                    return normalize_lines_ws(txt)
+            except Exception:
+                continue
+    except Exception:
+        pass
+    tess = shutil.which("tesseract")
+    if not tess:
+        return ""
+    for lang in ("por+eng", "eng"):
+        try:
+            proc = subprocess.run(
+                [tess, "stdin", "stdout", "-l", lang],
+                input=raw_bytes,
+                capture_output=True,
+                timeout=15,
+                check=False,
+            )
+            if proc.returncode == 0 and proc.stdout:
+                txt = proc.stdout.decode("utf-8", errors="ignore")
+                if txt.strip():
+                    return normalize_lines_ws(txt)
+        except Exception:
+            continue
+    return ""
+
+
 def extract_text_from_pdf_bytes(raw_bytes: bytes, max_pages: int = 25) -> str:
     if not raw_bytes:
         return ""
@@ -236,6 +287,21 @@ def extract_text_from_pdf_bytes(raw_bytes: bytes, max_pages: int = 25) -> str:
                 break
             chunks.append(page.get_text("text"))
         txt = normalize_lines_ws("\n".join(chunks))
+        if len(txt) >= 80:
+            return txt
+        # PDF possivelmente digitalizado (imagem): tenta OCR nas primeiras páginas se tesseract estiver disponível
+        if _has_ocr():
+            ocr_chunks: list[str] = []
+            for idx, page in enumerate(doc):
+                if idx >= min(max_pages, 8):
+                    break
+                pix = page.get_pixmap(dpi=180)
+                o_txt = _ocr_image_bytes(pix.tobytes("png"))
+                if o_txt:
+                    ocr_chunks.append(o_txt)
+            ocr_joined = normalize_lines_ws("\n".join(ocr_chunks))
+            if len(ocr_joined) > len(txt):
+                return ocr_joined
         if len(txt) >= 30:
             return txt
     except Exception:
@@ -291,34 +357,188 @@ def extract_meta_title(html_text: str) -> str:
     return ""
 
 
+_SUMMARY_BOILERPLATE_RE = re.compile(
+    r"proposal\s*&\s*award\s+policies|pappg|select\s+print\s+to\s+pdf|save\s+a\s+pdf\s+of\s+this\s+solicitation|"
+    r"updated\s+its\s+research\s+security\s+policies|official\s+website\s+of\s+the\s+united\s+states|"
+    r"skip\s+to\s+main\s+content|enable\s+javascript|utilizamos\s+cookies|pol[íi]tica\s+de\s+privacidade",
+    re.IGNORECASE,
+)
+
+
 def extract_page_summary(html_text: str, max_chars: int = 1200) -> str:
     if not html_text:
         return ""
     soup = BeautifulSoup(html_text, "lxml")
+    for sel in (".field-funding-synopsis", ".program__synopsis", "[itemprop='description']"):
+        el = soup.select_one(sel)
+        if el:
+            txt = normalize_ws(re.sub(r"^\s*Synopsis\s*:?\s*", "", el.get_text(" ", strip=True), flags=re.IGNORECASE))
+            if len(txt) >= 50 and not _SUMMARY_BOILERPLATE_RE.search(txt):
+                return txt[:max_chars]
+
     meta = soup.find("meta", attrs={"name": "description"}) or soup.find("meta", attrs={"property": "og:description"})
     meta_txt = normalize_ws(meta.get("content")) if meta and meta.get("content") else ""
-    paras = [
-        normalize_ws(p.get_text(" ", strip=True))
-        for p in soup.select("main p, article p, .content p, #content p, p")
-        if len(p.get_text(strip=True)) >= 40
-    ]
+    if _SUMMARY_BOILERPLATE_RE.search(meta_txt):
+        meta_txt = ""
+    paras = []
+    for p in soup.select("main p, article p, .content p, #content p, p"):
+        pt = normalize_ws(p.get_text(" ", strip=True))
+        if len(pt) >= 40 and not _SUMMARY_BOILERPLATE_RE.search(pt):
+            paras.append(pt)
     joined = " ".join(paras[:4])
     res = joined if len(joined) >= len(meta_txt) else meta_txt
     return res[:max_chars]
+
+
+_PDF_WRAPPER_PARAM_KEYS = ("file", "url", "src", "pdf", "doc", "path")
+_PDF_HIGH_PRIORITY_RE = re.compile(
+    r"edital|chamada|chamamento|solicitation|announcement|regulamento|retifica|termo|aof|authorisation.?of.?funding|funding|anexo",
+    re.IGNORECASE,
+)
+_PDF_LOW_PRIORITY_RE = re.compile(
+    r"resultado|parcial|etapa|homolog|lista|brochure|letter.?of.?support|slide|manual|faq|cartilha",
+    re.IGNORECASE,
+)
+
+
+def _unwrap_pdf_url(raw_url: str, base_url: str) -> str:
+    resolved = resolve_url(base_url, raw_url)
+    if not resolved:
+        return ""
+    try:
+        sp = urlsplit(resolved)
+        qs = parse_qs(sp.query)
+        for key in _PDF_WRAPPER_PARAM_KEYS:
+            for val in qs.get(key, []):
+                candidate = unquote(str(val or "")).strip()
+                if re.search(r"\.pdf(?:[?#].*)?$", candidate, re.IGNORECASE):
+                    inner = resolve_url(base_url, candidate)
+                    if inner:
+                        return inner
+    except Exception:
+        pass
+    if re.search(r"\.pdf(?:[?#].*)?$", resolved, re.IGNORECASE):
+        return resolved
+    return ""
+
+
+def _pdf_priority_key(pdf_url: str, label: str = "") -> tuple[int, int, str]:
+    blob = f"{pdf_url} {label}"
+    if _PDF_HIGH_PRIORITY_RE.search(blob) and not _PDF_LOW_PRIORITY_RE.search(blob):
+        tier = 0
+    elif _PDF_LOW_PRIORITY_RE.search(blob):
+        tier = 2
+    else:
+        tier = 1
+    return (tier, -len(label), pdf_url)
 
 
 def extract_pdf_links(html_text: str, base_url: str) -> list[str]:
     if not html_text:
         return []
     soup = BeautifulSoup(html_text, "lxml")
-    out: list[str] = []
-    seen: set[str] = set()
+    candidates: dict[str, str] = {}
+
+    def _add(raw_u: str | None, label: str = "") -> None:
+        u = _unwrap_pdf_url(str(raw_u or ""), base_url)
+        if not u:
+            return
+        prev = candidates.get(u, "")
+        if len(label) > len(prev) or u not in candidates:
+            candidates[u] = label
+
     for a in soup.select("a[href]"):
+        _add(a.get("href"), normalize_ws(a.get_text(" ", strip=True)))
+    for el in soup.select("iframe[src], embed[src], object[data]"):
+        _add(el.get("src") or el.get("data"), normalize_ws(el.get("title") or el.get("aria-label") or ""))
+    for attr in ("data-pdf", "data-file", "data-src", "data-url", "data-href"):
+        for el in soup.select(f"[{attr}]"):
+            _add(el.get(attr), normalize_ws(el.get_text(" ", strip=True)))
+    for m in re.finditer(r"https?://[^\s\"'<>()]+\.pdf(?:\?[^\s\"'<>()]*)?", html_text, re.IGNORECASE):
+        _add(m.group(0), "")
+
+    ordered = sorted(candidates.items(), key=lambda kv: _pdf_priority_key(kv[0], kv[1]))
+    return [u for u, _ in ordered]
+
+
+_SUBPAGE_KEEP_RE = re.compile(
+    r"\b(?:edital|chamada|cronograma|recursos?|or[çc]amento|financiamento|anexo|regulamento|"
+    r"solicitation|award|funding|budget|deadlines?|guidelines|details|saiba\s+mais|mais\s+informa[çc][õo]es|inscri[çc][õo]es)\b",
+    re.IGNORECASE,
+)
+_SUBPAGE_SKIP_RE = re.compile(
+    r"(?:login|sign.?in|privacidad|privacy|cookies?|facebook|twitter|instagram|linkedin|youtube|whatsapp|"
+    r"mailto:|tel:|#|share|imprimir|print|rss|feed|wp-login)",
+    re.IGNORECASE,
+)
+
+
+def extract_subpage_links(html_text: str, base_url: str, max_links: int = 3) -> list[dict[str, str]]:
+    if not html_text:
+        return []
+    base_dom = extract_domain(base_url)
+    soup = BeautifulSoup(html_text, "lxml")
+    out: list[dict[str, str]] = []
+    seen: set[str] = {base_url.split("#")[0]}
+    selectors = "main a[href], article a[href], .content a[href], #content a[href], .nav-tabs a[href], [role='tablist'] a[href]"
+    links = soup.select(selectors) or soup.select("a[href]")
+    for a in links:
         href = resolve_url(base_url, a.get("href"))
-        if href and re.search(r"\.pdf(?:[?#].*)?$", href, re.IGNORECASE) and href not in seen:
-            seen.add(href)
-            out.append(href)
+        if not href:
+            continue
+        clean_href = href.split("#")[0]
+        if clean_href in seen or extract_domain(clean_href) != base_dom:
+            continue
+        if re.search(r"\.pdf(?:[?#].*)?$", clean_href, re.IGNORECASE) or _SUBPAGE_SKIP_RE.search(clean_href):
+            continue
+        txt = normalize_ws(a.get_text(" ", strip=True))
+        if _SUBPAGE_KEEP_RE.search(f"{txt} {clean_href}"):
+            seen.add(clean_href)
+            out.append({"href": clean_href, "text": txt})
+            if len(out) >= max_links:
+                break
     return out
+
+
+_IMG_SKIP_RE = re.compile(r"(?:logo|icon|sprite|avatar|favicon|emoji|badge|social|banner-cookie|pixel|\.svg(?:$|\?))", re.IGNORECASE)
+
+
+def extract_image_texts_from_html(html_text: str, base_url: str, max_images: int = 4) -> str:
+    if not html_text:
+        return ""
+    soup = BeautifulSoup(html_text, "lxml")
+    chunks: list[str] = []
+    seen_txt: set[str] = set()
+    for cap in soup.select("main figcaption, article figcaption, .entry-content figcaption"):
+        ct = normalize_ws(cap.get_text(" ", strip=True))
+        if len(ct) >= 25 and ct not in seen_txt:
+            seen_txt.add(ct)
+            chunks.append(ct)
+
+    img_urls: list[str] = []
+    for img in soup.select("main img, article img, .entry-content img, .content img, #content img"):
+        alt = normalize_ws(img.get("alt") or img.get("title") or "")
+        if len(alt) >= 25 and alt not in seen_txt and not _IMG_SKIP_RE.search(alt):
+            seen_txt.add(alt)
+            chunks.append(alt)
+        if _has_ocr() and len(img_urls) < max_images:
+            src = resolve_url(base_url, img.get("data-src") or img.get("src"))
+            if src and not _IMG_SKIP_RE.search(src) and src not in img_urls:
+                img_urls.append(src)
+
+    if _has_ocr() and img_urls:
+        for img_u in img_urls:
+            try:
+                _RATE_LIMITER.wait(img_u)
+                with httpx.Client(timeout=15.0, follow_redirects=True, verify=False) as client:
+                    r = client.get(img_u, headers=build_scrape_headers(referer=base_url, accept="image/*,*/*;q=0.8"))
+                if r.status_code < 400 and 8_000 <= len(r.content or b"") <= 5_000_000:
+                    o_txt = _ocr_image_bytes(r.content)
+                    if len(o_txt) >= 30:
+                        chunks.append(f"[OCR Imagem]: {o_txt}")
+            except Exception:
+                continue
+    return normalize_lines_ws("\n".join(chunks))
 
 
 def extract_candidate_links(html_text: str, base_url: str) -> list[dict[str, str]]:
@@ -356,7 +576,13 @@ def extract_keywords_simple(text: str | None, max_kw: int = 8) -> str:
     return "; ".join(k for k, _ in top)
 
 
-def extract_detail_bundle(url: str, fallback_title: str = "", use_browser_fallback: bool = False) -> dict[str, Any]:
+def extract_detail_bundle(
+    url: str,
+    fallback_title: str = "",
+    use_browser_fallback: bool = False,
+    pais_origem: str = "Brasil",
+    follow_subpages: bool = True,
+) -> dict[str, Any]:
     res = safe_request_page_us(url, use_browser_fallback=use_browser_fallback)
     if not res.get("ok"):
         return {"ok": False, "url": url, "title": fallback_title, "summary": "", "text": "", "pdfs": [], "deadline": None}
@@ -367,17 +593,73 @@ def extract_detail_bundle(url: str, fallback_title: str = "", use_browser_fallba
     struct_txt = extract_structured_page_text(html)
     pdfs = extract_pdf_links(html, final_url)
     dl = extract_submission_deadline_strict(struct_txt)
-    if dl is None and pdfs:
-        pdf_txt = extract_text_from_pdf_url(pdfs[0], max_pages=12)
-        if pdf_txt:
+    val = parse_money_text(struct_txt, pais_origem=pais_origem)
+
+    # Inspeciona PDFs priorizados (edital/chamada/retificação antes de resultados) se prazo, valor ou texto ainda faltarem
+    inspected_pdfs: set[str] = set()
+    for pdf_u in pdfs[:4]:
+        if dl is not None and val is not None and len(struct_txt) >= 600:
+            break
+        inspected_pdfs.add(pdf_u)
+        pdf_txt = extract_text_from_pdf_url(pdf_u, max_pages=20)
+        if not pdf_txt:
+            continue
+        struct_txt = f"{struct_txt}\n\n[Documento PDF]: {pdf_txt[:20000]}"
+        if dl is None:
             dl = extract_submission_deadline_strict(pdf_txt)
-            struct_txt = f"{struct_txt}\n\n{pdf_txt[:20000]}"
+        if val is None:
+            val = parse_money_text(pdf_txt, pais_origem=pais_origem)
+
+    # Se ainda faltam prazo ou valor, segue até 2 sub-páginas/abas do mesmo domínio (ex: /solicitation, /cronograma, /recursos)
+    if follow_subpages and (dl is None or val is None):
+        for sub in extract_subpage_links(html, final_url, max_links=2):
+            sub_res = safe_request_page_us(sub["href"], use_browser_fallback=False)
+            if not sub_res.get("ok"):
+                continue
+            sub_html = sub_res["html"]
+            sub_final = sub_res.get("final_url") or sub["href"]
+            sub_txt = extract_structured_page_text(sub_html)
+            if sub_txt:
+                struct_txt = f"{struct_txt}\n\n[Subpágina: {sub['text'] or sub_final}]\n{sub_txt[:15000]}"
+                if dl is None:
+                    dl = extract_submission_deadline_strict(sub_txt)
+                if val is None:
+                    val = parse_money_text(sub_txt, pais_origem=pais_origem)
+                if len(summary) < 120:
+                    sub_sum = extract_page_summary(sub_html, max_chars=1200)
+                    if len(sub_sum) > len(summary):
+                        summary = sub_sum
+            sub_pdfs = extract_pdf_links(sub_html, sub_final)
+            for spdf in sub_pdfs[:2]:
+                if spdf not in pdfs:
+                    pdfs.append(spdf)
+                if spdf in inspected_pdfs or (dl is not None and val is not None):
+                    continue
+                inspected_pdfs.add(spdf)
+                ptxt = extract_text_from_pdf_url(spdf, max_pages=20)
+                if ptxt:
+                    struct_txt = f"{struct_txt}\n\n[Documento PDF]: {ptxt[:20000]}"
+                    if dl is None:
+                        dl = extract_submission_deadline_strict(ptxt)
+                    if val is None:
+                        val = parse_money_text(ptxt, pais_origem=pais_origem)
+            if dl is not None and val is not None:
+                break
+
+    # Última camada: legendas/alt e OCR de imagens de conteúdo se valor ou prazo ainda não apareceram
+    if dl is None or val is None:
+        img_txt = extract_image_texts_from_html(html, final_url, max_images=4)
+        if img_txt:
+            struct_txt = f"{struct_txt}\n\n{img_txt[:6000]}"
+            if dl is None:
+                dl = extract_submission_deadline_strict(img_txt)
+
     return {
         "ok": True,
         "url": final_url,
         "title": title,
         "summary": summary,
-        "text": struct_txt[:40000],
+        "text": struct_txt[:45000],
         "pdfs": pdfs,
         "deadline": dl.isoformat() if dl else None,
         "html": html,

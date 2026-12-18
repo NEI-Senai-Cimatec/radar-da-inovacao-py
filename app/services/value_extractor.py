@@ -20,13 +20,15 @@ _CURRENCY_RE = re.compile(
 
 _POS_CTX_RE = re.compile(
     r"(?:valor\s+global|valor\s+total|valor\s+do\s+edital|valor\s+(?:de\s+)?premia[çc][ãa]o|valor\s+m[aá]ximo|"
+    r"valor\s+dispon[íi]vel|recurso\s+global|limite\s+de\s+financiamento|"
     r"premia[çc][ãa]o|pr[êe]mio|recursos\s+(?:de|no\s+valor|totais|dispon[íi]veis|alocados|oriundos|n[aã]o\s+reembols[aá]veis)|"
     r"investimento|financiamento|fomento|subven[çc][ãa]o|aporte|montante|or[çc]amento|dota[çc][ãa]o|"
     r"teto|aux[íi]lio|bolsa|apoio\s+financeiro|contemplad[oa]s|global\s+de|"
     r"expected\s+project\s+funding|estimated\s+total\s+program\s+funding|total\s+estimated\s+funding|estimated\s+funding|"
-    r"award\s+ceiling|award\s+amount|maximum\s+(?:eu\s+)?contribution|contribution\s+per\s+project|indicative\s+budget|"
-    r"maximum\s+award|total\s+funding|program\s+funding|total\s+budget|limited\s+to|prize|fellowship|stipend|"
-    r"funding\s+of|budget\s+of|available\s+funding|worth|up\s+to)",
+    r"anticipated\s+funding(?:\s+amount)?|program\s+budget|funding\s+ceiling|contract\s+ceiling|funding\s+available|"
+    r"award\s+ceiling|award\s+amount|maximum\s+(?:eu\s+|esa\s+)?contribution|contribution\s+per\s+project|indicative\s+budget|"
+    r"maximum\s+(?:award|funding)|total\s+funding|program\s+funding|total\s+budget|limited\s+to|prize|fellowship|stipend|"
+    r"activity\s+cost|eligible\s+cost|co-?funding|supplemental\s+funding|funding\s+of|budget\s+of|available\s+funding|worth|up\s+to)",
     re.IGNORECASE,
 )
 

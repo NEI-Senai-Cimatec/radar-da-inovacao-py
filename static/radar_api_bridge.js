@@ -822,6 +822,8 @@
       if (!q) return true;
       var hay = normText((r.titulo || "") + " " + (r.entidade || "") + " " + (r.id_registro || "") + " " + (r.campus || ""));
       return hay.indexOf(q) !== -1;
+    }).sort(function (a, b) {
+      return String(a.titulo || "").localeCompare(String(b.titulo || ""), "pt-BR", { sensitivity: "base" });
     });
     box.innerHTML = '<table class="table table-sm table-hover align-middle"><thead><tr><th>Título</th><th>Entidade</th><th>Prazo</th><th>Situação</th><th>Campi</th><th>Ações</th></tr></thead><tbody>' +
       items.map(function (r) {
