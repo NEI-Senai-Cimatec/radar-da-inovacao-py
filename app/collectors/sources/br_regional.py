@@ -281,22 +281,85 @@ def collect_codevasf(source_row: dict[str, Any], max_pages: int = 3, max_records
 
 
 def collect_sudene(source_row: dict[str, Any], max_pages: int = 3, max_records: int = 10) -> dict[str, Any]:
-    url = source_row.get("url_oportunidades") or "https://pncp.gov.br/app/editais?q=533014&status=todos&pagina=1&tam_pagina=100&tipos=1"
-    res = safe_request_page(url, use_browser_fallback=True)
+    url = source_row.get("url_oportunidades") or "https://www.gov.br/sudene/pt-br"
     records: list[dict[str, Any]] = []
-    if res.get("ok"):
-        for lk in extract_candidate_links(res["html"], url):
-            if re.search(r"edital|chamada|prdne|inovacao|semiarido|nordeste", lk["text"], re.IGNORECASE):
+    seen_ids: set[str] = set()
+
+    # 1) Consulta direta à API PNCP filtrando editais/contratações com menção à SUDENE ou PRDNE
+    api_url = (
+        "https://pncp.gov.br/api/consulta/v1/contratacoes/publicas"
+        f"?q=SUDENE&pagina=1&tam_pagina={min(max_records, 25)}"
+    )
+    try:
+        with httpx.Client(timeout=20.0) as client:
+            r = client.get(api_url, headers=build_scrape_headers(accept="application/json"))
+        if r.status_code == 200 and r.content:
+            for it in (r.json().get("data") or []):
+                obj = normalize_ws(it.get("objeto") or it.get("objetoCompra") or "")
+                org = normalize_ws((it.get("orgaoEntidade") or {}).get("razaoSocial") or "")
+                if not obj or not re.search(r"sudene|prdne|fdne|semi[aá]rido|inova[cç][aã]o|pesquisa|tecnol", f"{obj} {org}", re.IGNORECASE):
+                    continue
+                det_u = it.get("linkSistemaOrigem") or f"https://pncp.gov.br/app/editais/{it.get('numeroControlePNCP') or ''}".rstrip("/")
+                dl = parse_date_safe(str(it.get("dataEncerramentoProposta") or "").split("T")[0])
+                val_fin = it.get("valorTotalEstimado")
+                rid = make_id("sudene", it.get("numeroControlePNCP") or obj, det_u)
+                if rid in seen_ids:
+                    continue
+                seen_ids.add(rid)
                 records.append(make_base_record(
-                    id_registro=make_id("sudene", lk["href"], lk["text"]),
+                    id_registro=rid,
+                    entidade="SUDENE",
+                    pais_origem="Brasil",
+                    titulo=obj[:280],
+                    descricao_resumida=obj[:700],
+                    tipo_oportunidade="Fomento à pesquisa" if re.search(r"fomento|prdne|pesquisa|inova", obj, re.IGNORECASE) else "Licitação",
+                    instituicao_financiadora=org or "SUDENE",
+                    campus="Sertão",
+                    valor_financiado=val_fin if isinstance(val_fin, (int, float)) and val_fin > 0 else None,
+                    data_limite=dl.isoformat() if dl else None,
+                    status_oportunidade="aberto" if (dl and dl >= status_today()) else "desconhecido",
+                    link_origem=url,
+                    link_detalhe=det_u,
+                    idioma="pt",
+                    localidade="Nordeste",
+                    fonte_oficial="sudene",
+                ))
+                if len(records) >= max_records:
+                    break
+    except Exception:
+        pass
+
+    # 2) Fallback: links institucionais SUDENE gov.br enriquecidos via detail bundle
+    if len(records) < max_records:
+        res = safe_request_page("https://www.gov.br/sudene/pt-br/assuntos/editais-e-chamadas", use_browser_fallback=True)
+        if res.get("ok"):
+            for lk in extract_candidate_links(res["html"], res["final_url"]):
+                if not re.search(r"edital|chamada|prdne|fdne|fomento|inova", f"{lk['text']} {lk['href']}", re.IGNORECASE) or len(lk["text"]) < 10:
+                    continue
+                rid = make_id("sudene", lk["href"], lk["text"])
+                if rid in seen_ids:
+                    continue
+                seen_ids.add(rid)
+                bun = extract_detail_bundle(lk["href"], fallback_title=lk["text"], use_browser_fallback=False, pais_origem="Brasil", follow_subpages=False)
+                full_txt = (bun.get("text") if bun.get("ok") else "") or lk["text"]
+                desc = (bun.get("summary") if bun.get("ok") else "") or extract_best_summary(full_txt, title=lk["text"], max_chars=700) or lk["text"]
+                dl = parse_date_safe(bun["deadline"]) if bun.get("deadline") else extract_submission_deadline_strict(full_txt)
+                val_fin = bun.get("valor_financiado") or parse_money_text(full_txt, pais_origem="Brasil")
+                records.append(make_base_record(
+                    id_registro=rid,
                     entidade="SUDENE",
                     pais_origem="Brasil",
                     titulo=lk["text"],
-                    descricao_resumida=lk["text"],
+                    descricao_resumida=desc[:700],
+                    descricao_completa=full_txt[:4000],
                     instituicao_financiadora="SUDENE",
                     campus="Sertão",
-                    link_origem=url,
+                    valor_financiado=val_fin,
+                    data_limite=dl.isoformat() if dl else None,
+                    status_oportunidade="aberto" if (dl and dl >= status_today()) else "desconhecido",
+                    link_origem=res["final_url"],
                     link_detalhe=lk["href"],
+                    link_documento_pdf=(bun.get("pdfs") or [None])[0],
                     idioma="pt",
                     localidade="Nordeste",
                     fonte_oficial="sudene",
@@ -354,22 +417,43 @@ def collect_sebrae(source_row: dict[str, Any], max_pages: int = 3, max_records: 
     url = "https://sebrae.com.br/sites/PortalSebrae/canais_adicionais/conheca_editais"
     res = safe_request_page(url, use_browser_fallback=True)
     records: list[dict[str, Any]] = []
+    seen: set[str] = set()
     if res.get("ok"):
         for lk in extract_candidate_links(res["html"], url):
-            if re.search(r"edital|chamada|catalisa|sebraetec|inova", lk["text"], re.IGNORECASE) and len(lk["text"]) >= 12:
+            if re.search(r"edital|chamada|catalisa|sebraetec|inova|ali\b", lk["text"], re.IGNORECASE) and len(lk["text"]) >= 12:
+                href = lk["href"]
+                if href in seen:
+                    continue
+                seen.add(href)
+                bun = extract_detail_bundle(href, fallback_title=lk["text"], use_browser_fallback=True, pais_origem="Brasil", follow_subpages=False)
+                full_txt = (bun.get("text") if bun.get("ok") else "") or lk["text"]
+                desc = (bun.get("summary") if bun.get("ok") else "") or extract_best_summary(full_txt, title=lk["text"], max_chars=700) or lk["text"]
+                dl = parse_date_safe(bun["deadline"]) if bun.get("deadline") else extract_submission_deadline_strict(full_txt)
+                val_fin = bun.get("valor_financiado") or parse_money_text(full_txt, pais_origem="Brasil")
+                pdfs = bun.get("pdfs") or []
+                is_fc = bool(re.search(r"fluxo cont[ií]nuo|inscri[cç][oõ]es abertas|qualquer momento", full_txt, re.IGNORECASE)) or dl is None
+                obs = None
+                if val_fin is None and is_fc:
+                    obs = "Programa de fluxo contínuo/subsídio variável por porte e demanda (Sebraetec/ALI)."
                 records.append(make_base_record(
-                    id_registro=make_id("sebrae", lk["href"], lk["text"]),
+                    id_registro=make_id("sebrae", href, lk["text"]),
                     entidade="Sebrae e SENAI",
                     pais_origem="Brasil",
                     titulo=lk["text"],
-                    descricao_resumida=lk["text"],
+                    descricao_resumida=desc[:700],
+                    descricao_completa=full_txt[:4000],
+                    texto_bruto=full_txt[:25000] if bun.get("ok") else None,
                     tipo_oportunidade="Subvenção econômica",
                     instituicao_financiadora="SEBRAE",
                     campus="Startups",
-                    status_oportunidade="aberto",
-                    fluxo_continuo=1,
+                    valor_financiado=val_fin,
+                    data_limite=dl.isoformat() if dl else None,
+                    status_oportunidade="aberto" if (is_fc or (dl and dl >= status_today())) else "desconhecido",
+                    fluxo_continuo=1 if (is_fc and dl is None) else 0,
                     link_origem=url,
-                    link_detalhe=lk["href"],
+                    link_detalhe=href,
+                    link_documento_pdf=pdfs[0] if pdfs else None,
+                    observacoes=obs,
                     idioma="pt",
                     localidade="Brasil",
                     fonte_oficial="sebrae",

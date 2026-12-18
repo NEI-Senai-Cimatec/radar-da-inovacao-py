@@ -186,27 +186,46 @@ def collect_aeb(source_row: dict[str, Any], max_pages: int = 3, max_records: int
         for a in el.select("a[href]"):
             tit = normalize_ws(a.get_text(" ", strip=True))
             href = resolve_url(url, a.get("href"))
-            if not tit or not href or href in seen or re.search(r"concursos?\s+p[uú]blicos?", tit, re.IGNORECASE):
+            if not href or href in seen:
+                continue
+            if re.search(r"concursos?\s+p[uú]blicos?|planalto\.gov\.br|/(?:decreto|legislacao)|^(?:decreto|lei|portaria)\s+n[º°o]", f"{tit} {href}", re.IGNORECASE):
                 continue
             seen.add(href)
             txt_d = extract_text_from_pdf_url(href, max_pages=10) if href.lower().endswith(".pdf") else ""
             if not txt_d:
                 det = safe_request_page(href, use_browser_fallback=False)
                 txt_d = extract_structured_page_text(det["html"]) if det.get("ok") else tit
+            if len(re.sub(r"[^A-Za-z0-9À-ÿ]", "", tit)) <= 3:
+                m_tit = re.search(r"((?:EDITAL|CHAMADA(?:\s+P[UÚ]BLICA)?|AVISO)\s+N[º°o]?\s*[\d./-]+[^\n]{0,140})", txt_d or "", re.IGNORECASE)
+                if m_tit:
+                    tit = normalize_ws(m_tit.group(1))
+                else:
+                    tit = extract_best_summary(txt_d or "", max_chars=140)
+            if not tit or len(re.sub(r"[^A-Za-z0-9À-ÿ]", "", tit)) <= 3:
+                continue
             dl = extract_submission_deadline_strict(txt_d)
+            val_fin = parse_money_text(txt_d, pais_origem="Brasil")
+            summary = extract_best_summary(txt_d, title=tit, max_chars=700) or txt_d[:700] or tit
+            obs = None
+            if val_fin is None and re.search(r"n[aã]o\s+(?:constitui|prev[eê]|envolve)\s+transfer[eê]ncia\s+de\s+recursos", txt_d or "", re.IGNORECASE):
+                obs = "Chamamento público sem transferência direta de recursos financeiros (segundo o edital)."
             records.append(make_base_record(
                 id_registro=make_id("aeb", href, tit),
                 entidade="AEB",
                 pais_origem="Brasil",
-                titulo=tit,
-                descricao_resumida=txt_d[:700] or tit,
+                titulo=tit[:280],
+                descricao_resumida=summary[:700],
+                descricao_completa=(txt_d or tit)[:4000],
+                texto_bruto=(txt_d or "")[:30000] or None,
                 instituicao_financiadora="Agência Espacial Brasileira - AEB",
+                valor_financiado=val_fin,
                 data_limite=dl.isoformat() if dl else None,
                 status_oportunidade=estado,
                 status_oficial=estado,
                 link_origem=url,
                 link_detalhe=href,
                 link_documento_pdf=href if href.lower().endswith(".pdf") else None,
+                observacoes=obs,
                 idioma="pt",
                 localidade="Brasil",
                 fonte_oficial="aeb",
@@ -239,27 +258,41 @@ def collect_fab_dcta(source_row: dict[str, Any], max_pages: int = 3, max_records
         det = safe_request_page(href, use_browser_fallback=True)
         docs = []
         pdfs = []
+        text_parts: list[str] = []
         if det.get("ok"):
+            page_txt = extract_structured_page_text(det["html"])
+            if page_txt:
+                text_parts.append(page_txt[:15000])
             pdfs = extract_pdf_links(det["html"], href)
             for idx, pu in enumerate(pdfs[:5], start=1):
                 ptxt = extract_text_from_pdf_url(pu, max_pages=12)
                 if ptxt:
+                    text_parts.append(ptxt[:15000])
                     docs.append({
                         "events": extract_labeled_events(ptxt),
                         "retificado": bool(re.search(r"retific", pu, re.IGNORECASE)),
                         "nome": pu.split("/")[-1],
                         "ordem": idx + (10 if re.search(r"retific", pu, re.IGNORECASE) else 0),
                     })
+        full_txt = "\n\n".join(text_parts) or tit
         sched = resolve_schedule(docs)
+        val_fin = parse_money_text(full_txt, pais_origem="Brasil")
+        summary = extract_best_summary(full_txt, title=tit, max_chars=700) or tit
+        obs = None
+        if val_fin is None and re.search(r"\bsem\s+(?:transfer[eê]ncia|repasse|pagamento|remunera[cç][aã]o)\b|\bbolsa[s]?\b|\bcapes\b", full_txt, re.IGNORECASE):
+            obs = "Valor global não especificado no edital/anexos consultados."
         records.append(make_base_record(
             id_registro=make_id("fab_dcta", extract_call_id(tit) or href, tit),
             entidade="DCTA/FAB",
             pais_origem="Brasil",
             titulo=tit,
             id_chamada=extract_call_id(tit),
-            descricao_resumida=tit,
+            descricao_resumida=summary[:700],
+            descricao_completa=full_txt[:4000],
+            texto_bruto=full_txt[:30000],
             tipo_oportunidade="Bolsas" if "capa" in tit.lower() else "Fomento à pesquisa",
             instituicao_financiadora="Departamento de Ciência e Tecnologia Aeroespacial - FAB",
+            valor_financiado=val_fin,
             data_publicacao=sched["data_publicacao"].isoformat() if sched.get("data_publicacao") else None,
             data_abertura=sched["data_abertura"].isoformat() if sched.get("data_abertura") else None,
             data_limite=str(sched.get("data_limite") or "")[:10] or None,
@@ -267,6 +300,7 @@ def collect_fab_dcta(source_row: dict[str, Any], max_pages: int = 3, max_records
             link_origem=url,
             link_detalhe=href,
             link_documento_pdf=pdfs[0] if pdfs else None,
+            observacoes=obs,
             idioma="pt",
             localidade="Brasil",
             fonte_oficial="fab_dcta",
@@ -283,26 +317,43 @@ def collect_embrapa(source_row: dict[str, Any], max_pages: int = 3, max_records:
         return {"records": [], "paginas": 0, "state": "erro_rede"}
     soup = BeautifulSoup(res["html"], "lxml")
     records: list[dict[str, Any]] = []
-    for li in soup.select("li.embp-latest-news_item")[:max_records]:
+    for li in soup.select("li.embp-latest-news_item"):
         a = li.select_one("a[href]")
         if not a:
             continue
         tit = normalize_ws(a.get_text(" ", strip=True))
         href = resolve_url(url, a.get("href"))
-        if tit and href:
-            records.append(make_base_record(
-                id_registro=make_id("embrapa", href, tit),
-                entidade="Embrapa",
-                pais_origem="Brasil",
-                titulo=tit,
-                descricao_resumida=tit,
-                instituicao_financiadora="EMBRAPA",
-                link_origem=url,
-                link_detalhe=href,
-                idioma="pt",
-                localidade="Brasil",
-                fonte_oficial="embrapa",
-            ))
+        if not tit or not href:
+            continue
+        if re.search(r"\b(?:preg[aã]o\s+eletr[oô]nico|dispensa\s+de\s+licita[cç][aã]o|srp|inexigibilidade|pe\s+\d+[-/]\d{4})\b", tit, re.IGNORECASE):
+            continue
+        bun = extract_detail_bundle(href, fallback_title=tit, use_browser_fallback=False, pais_origem="Brasil", follow_subpages=False)
+        full_txt = (bun.get("text") if bun.get("ok") else "") or tit
+        desc = (bun.get("summary") if bun.get("ok") else "") or extract_best_summary(full_txt, title=tit, max_chars=700) or tit
+        dl = parse_date_safe(bun["deadline"]) if bun.get("deadline") else extract_submission_deadline_strict(full_txt)
+        val_fin = bun.get("valor_financiado") or parse_money_text(full_txt, pais_origem="Brasil")
+        pdfs = bun.get("pdfs") or []
+        records.append(make_base_record(
+            id_registro=make_id("embrapa", href, tit),
+            entidade="Embrapa",
+            pais_origem="Brasil",
+            titulo=tit,
+            descricao_resumida=desc[:700],
+            descricao_completa=full_txt[:4000],
+            texto_bruto=full_txt[:25000] if bun.get("ok") else None,
+            instituicao_financiadora="EMBRAPA",
+            valor_financiado=val_fin,
+            data_limite=dl.isoformat() if dl else None,
+            status_oportunidade="aberto" if (dl and dl >= status_today()) else "desconhecido",
+            link_origem=url,
+            link_detalhe=href,
+            link_documento_pdf=pdfs[0] if pdfs else None,
+            idioma="pt",
+            localidade="Brasil",
+            fonte_oficial="embrapa",
+        ))
+        if len(records) >= max_records:
+            break
     return {"records": records, "paginas": 1, "state": "sucesso" if records else "vazio_confirmado"}
 
 

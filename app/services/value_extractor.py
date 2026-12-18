@@ -25,6 +25,7 @@ _POS_CTX_RE = re.compile(
     r"investimento|financiamento|fomento|subven[çc][ãa]o|aporte|montante|or[çc]amento|dota[çc][ãa]o|"
     r"teto|aux[íi]lio|bolsa|apoio\s+financeiro|contemplad[oa]s|global\s+de|"
     r"expected\s+project\s+funding|estimated\s+total\s+program\s+funding|total\s+estimated\s+funding|estimated\s+funding|"
+    r"disponibilizar[aá](?:\s+inicialmente)?|previstos?(?:\s+nesta\s+chamada)?|limitad[oa]s?\s+a|teto\s+de|"
     r"anticipated\s+funding(?:\s+amount)?|program\s+budget|funding\s+ceiling|contract\s+ceiling|funding\s+available|"
     r"award\s+ceiling|award\s+amount|maximum\s+(?:eu\s+|esa\s+)?contribution|contribution\s+per\s+project|indicative\s+budget|"
     r"maximum\s+(?:award|funding)|total\s+funding|program\s+funding|total\s+budget|limited\s+to|prize|fellowship|stipend|scholarship|"
@@ -161,8 +162,8 @@ def extract_explicit_funding_value(row: dict[str, Any]) -> tuple[float, str, str
             # Evita números minúsculos sem multiplicador ou valores macroeconômicos irreais
             if val < 500 or val >= _MAX_GRANT_VALUE:
                 continue
-            start = max(0, m.start() - 120)
-            end = min(len(text), m.end() + 90)
+            start = max(0, m.start() - 180)
+            end = min(len(text), m.end() + 100)
             ctx = re.sub(r"\s+", " ", text[start:end]).strip()
             if _NEG_CTX_RE.search(ctx):
                 continue

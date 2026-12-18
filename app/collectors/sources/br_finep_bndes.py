@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import html as html_lib
 import math
 import re
 from typing import Any
@@ -134,7 +135,7 @@ def collect_finep(source_row: dict[str, Any], max_pages: int = 3, max_records: i
         cid = it.get("id")
         db_id = it.get("databaseId") or cid
         tit = normalize_ws(it.get("titulo") or it.get("nome") or f"FINEP {cid}")
-        desc_raw = normalize_ws(re.sub(r"<[^>]+>", " ", str(it.get("descricao") or it.get("resumo") or tit)))
+        desc_raw = normalize_ws(html_lib.unescape(re.sub(r"<[^>]+>", " ", str(it.get("descricao") or it.get("resumo") or tit))))
         dl = parse_date_safe(str(it.get("prazoProposto") or "").split("T")[0])
         pub = parse_date_safe(str(it.get("dataDePublicacao") or "").split("T")[0])
         is_fc = bool(re.search(r"fluxo cont[ií]nuo", desc_raw, re.IGNORECASE))
@@ -255,10 +256,11 @@ def collect_bndes(source_row: dict[str, Any], max_pages: int = 3, max_records: i
     records: list[dict[str, Any]] = []
     secao = ""
     cur_title = ""
+    seen_bndes_titles: set[str] = set()
     for el in soup.select("h1.tituloConteudoInterna ~ h3, h1.tituloConteudoInterna ~ h4, h1.tituloConteudoInterna ~ p, main h3, main h4, main p"):
         if "grey-text" in (el.get("class") or []):
             break
-        txt = normalize_ws(el.get_text(" ", strip=True))
+        txt = normalize_ws(html_lib.unescape(el.get_text(" ", strip=True)))
         if not txt:
             continue
         if el.name == "h3":
@@ -267,10 +269,16 @@ def collect_bndes(source_row: dict[str, Any], max_pages: int = 3, max_records: i
         elif el.name == "h4":
             cur_title = txt
         elif el.name == "p" and cur_title:
+            title_key = normalize_text(cur_title)
+            if title_key in seen_bndes_titles:
+                cur_title = ""
+                continue
+            seen_bndes_titles.add(title_key)
             a = el.select_one("a[href]")
             det_u = unwrap_safelink(a["href"]) if a else target_url
             if det_u.startswith("/"):
                 det_u = f"https://www.bndes.gov.br{det_u}"
+            det_u = re.sub(r"/!ut/p/.*", "/", det_u).split("#")[0]
             full_txt = txt
             dl = extract_submission_deadline_strict(full_txt)
             val_fin = parse_money_text(full_txt, pais_origem="Brasil")
@@ -292,7 +300,7 @@ def collect_bndes(source_row: dict[str, Any], max_pages: int = 3, max_records: i
             if val_fin is None:
                 obs = "Edital CPSI / Contratação de Inovação (BNDES): valores estimados frequentemente sigilosos ou ocultados (tarja/LGPD) antes da contratação."
             records.append(make_base_record(
-                id_registro=make_id("bndes", cur_title, det_u),
+                id_registro=make_id("bndes", title_key),
                 entidade="BNDES",
                 pais_origem="Brasil",
                 titulo=cur_title,

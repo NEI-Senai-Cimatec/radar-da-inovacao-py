@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -179,6 +180,145 @@ def reset_opportunities_db(db: Any) -> int:
     except Exception:
         pass
     return db.execute("DELETE FROM oportunidades")
+
+
+def _row_completeness_score(row: dict[str, Any]) -> tuple[int, int, str, int]:
+    """Pontua completude e atualidade de um registro para escolher o vencedor na deduplicação."""
+    rid = str(row.get("id_registro") or "")
+    is_manual = 1 if rid.startswith("manual:") else 0
+    score = 0
+    val = row.get("valor_financiado")
+    try:
+        if val is not None and float(val) > 0:
+            score += 4
+    except (TypeError, ValueError):
+        pass
+    if row.get("data_limite"):
+        score += 3
+    desc = str(row.get("descricao_resumida") or "").strip()
+    tit = str(row.get("titulo") or "").strip()
+    if (
+        desc
+        and normalize_text(desc) != normalize_text(tit)
+        and "&nbsp;" not in desc
+        and not re.search(r"\.{5,}", desc)
+        and "consulte o edital" not in normalize_text(desc)
+        and "official websites use .gov" not in desc.lower()
+    ):
+        score += 2
+    if row.get("link_documento_pdf"):
+        score += 1
+    fresh = str(row.get("ultima_atualizacao") or row.get("data_coleta") or row.get("data_captura") or "")
+    link = str(row.get("link_detalhe") or "")
+    clean_url = 0 if "/!ut/p/" in link else 1
+    return (is_manual, score, fresh, clean_url)
+
+
+def _is_stale_or_junk_row(row: dict[str, Any]) -> bool:
+    """Identifica registros residuais/inválidos de coletas antigas (nunca remove registros manuais)."""
+    rid = str(row.get("id_registro") or "")
+    if rid.startswith("manual:"):
+        return False
+    tit = str(row.get("titulo") or "").strip()
+    fonte = str(row.get("fonte_oficial") or "").strip().lower()
+    entidade = normalize_text(str(row.get("entidade") or ""))
+    link = str(row.get("link_detalhe") or "").lower()
+    desc = str(row.get("descricao_resumida") or "")
+    norm_tit = normalize_text(tit)
+
+    if len(re.sub(r"[^A-Za-z0-9À-ÿ]", "", tit)) <= 3:
+        return True
+    if fonte == "aeb" and ("planalto.gov.br" in link or re.match(r"^(?:decreto|lei|portaria)\s+n[º°o]?", tit, re.IGNORECASE)):
+        return True
+    if fonte == "embrapa" and re.search(r"\b(?:preg[aã]o\s+eletr[oô]nico|dispensa\s+de\s+licita[cç][aã]o|inexigibilidade|srp|pe\s+\d+[-/]\d{4})\b", tit, re.IGNORECASE):
+        return True
+    if fonte == "fapesp" and norm_tit in {"para as empresas", "chamadas abertas", "todas as chamadas", "mais informacoes"}:
+        return True
+    if (fonte in {"darpa", "darpa_quantum_benchmarking"} or "darpa" in entidade) and row.get("valor_financiado") is None:
+        if re.match(r"^(?:special notice|rfi\s*:|future announcement\s*:|request for information)", tit, re.IGNORECASE):
+            return True
+    if fonte in {"horizon_europe", "erc", "eu_quantum"}:
+        if (not row.get("data_limite")) and (not desc or "consulte o edital" in normalize_text(desc)):
+            if re.search(r"-(?:2021|2022|2023|2024)-", f"{tit} {row.get('subtitulo') or ''}"):
+                return True
+    if fonte == "sudene" and "pncp.gov.br/app/editais?q=" in link and not row.get("valor_financiado") and not row.get("data_limite"):
+        return True
+    return False
+
+
+def _dedup_title_key(text: str) -> str:
+    return re.sub(r"[\s\-–—_:/.,;()]+", " ", normalize_text(text)).strip()
+
+
+def cleanup_stale_and_duplicate_opportunities(db: Any) -> dict[str, int]:
+    """Remove ruído histórico e duplicatas por fonte/título normalizado, preservando sempre itens manuais."""
+    avail_cols = set(db.list_columns("oportunidades"))
+    desired_cols = [
+        "id_registro", "fonte_oficial", "entidade", "titulo", "subtitulo", "descricao_resumida",
+        "valor_financiado", "data_limite", "link_detalhe", "link_documento_pdf",
+        "data_coleta", "data_captura", "ultima_atualizacao", "data_exclusao",
+    ]
+    sel_cols = [c for c in desired_cols if c in avail_cols] or ["id_registro", "fonte_oficial", "entidade", "titulo"]
+    where_clause = " WHERE data_exclusao IS NULL OR data_exclusao = ''" if "data_exclusao" in avail_cols else ""
+    rows = db.query(f"SELECT {', '.join(sel_cols)} FROM oportunidades{where_clause}")
+    if not rows:
+        return {"deleted_junk": 0, "deleted_duplicates": 0, "total_deleted": 0}
+
+    try:
+        tracked_ids = {str(r["id_oportunidade"]) for r in db.query("SELECT id_oportunidade FROM editais_rastreados")}
+    except Exception:
+        tracked_ids = set()
+
+    to_delete_junk: list[str] = []
+    groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
+
+    for row in rows:
+        if _is_stale_or_junk_row(row):
+            to_delete_junk.append(str(row["id_registro"]))
+            continue
+        fonte = str(row.get("fonte_oficial") or "").strip().lower() or normalize_text(str(row.get("entidade") or ""))
+        norm_tit = _dedup_title_key(str(row.get("titulo") or ""))
+        if len(norm_tit) < 8:
+            continue
+        if fonte in {"horizon_europe", "erc", "eu_quantum"} and row.get("subtitulo"):
+            key_tit = f"{norm_tit}||{_dedup_title_key(str(row.get('subtitulo') or ''))}"
+        else:
+            key_tit = norm_tit
+        groups.setdefault((fonte, key_tit), []).append(row)
+
+    to_delete_dups: list[tuple[str, str]] = []
+    for _key, items in groups.items():
+        if len(items) <= 1:
+            continue
+        items_sorted = sorted(items, key=_row_completeness_score, reverse=True)
+        keeper_id = str(items_sorted[0]["id_registro"])
+        for loser in items_sorted[1:]:
+            loser_id = str(loser["id_registro"])
+            if loser_id.startswith("manual:"):
+                continue
+            to_delete_dups.append((loser_id, keeper_id))
+
+    deleted_junk = 0
+    for jid in to_delete_junk:
+        if delete_opportunity_by_id(db, jid):
+            deleted_junk += 1
+
+    deleted_dups = 0
+    for loser_id, keeper_id in to_delete_dups:
+        if loser_id in tracked_ids and keeper_id not in tracked_ids:
+            try:
+                db.execute("UPDATE editais_rastreados SET id_oportunidade = ? WHERE id_oportunidade = ?", [keeper_id, loser_id])
+                tracked_ids.add(keeper_id)
+            except Exception:
+                pass
+        if delete_opportunity_by_id(db, loser_id):
+            deleted_dups += 1
+
+    return {
+        "deleted_junk": deleted_junk,
+        "deleted_duplicates": deleted_dups,
+        "total_deleted": deleted_junk + deleted_dups,
+    }
 
 
 def log_collection(

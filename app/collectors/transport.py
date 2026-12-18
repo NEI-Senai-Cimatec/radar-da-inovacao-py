@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import html as html_lib
 import os
 import re
 import shutil
@@ -319,7 +320,12 @@ def extract_text_from_pdf_bytes(raw_bytes: bytes, max_pages: int = 25) -> str:
             if idx >= max_pages:
                 break
             chunks.append(page.get_text("text"))
-        txt = normalize_lines_ws("\n".join(chunks))
+        raw_txt = html_lib.unescape("\n".join(chunks))
+        clean_lines = [
+            ln for ln in raw_txt.splitlines()
+            if not re.search(r"\.{5,}", ln) and not re.match(r"^\s*\d+\s*$", ln)
+        ]
+        txt = normalize_lines_ws("\n".join(clean_lines))
         if len(txt) >= 80:
             return txt
         # PDF possivelmente digitalizado (imagem): tenta OCR nas primeiras páginas se tesseract estiver disponível
@@ -419,32 +425,45 @@ def extract_structured_page_text(html_text: str) -> str:
         ".social-links", "#social-links", ".toggle-social-links", ".social-share",
         "#plone-document-byline", ".documentByLine", "#portal-breadcrumbs", ".breadcrumb",
         "#viewlet-above-content", "#viewlet-below-content", ".share-buttons",
+        ".usa-banner", "[aria-label='Official government website']",
     ):
         for el in soup.select(sel):
             if el.find(["main", "article"]) is None:
                 el.decompose()
-    return normalize_lines_ws(soup.get_text("\n"))
+    raw_txt = html_lib.unescape(soup.get_text("\n"))
+    # Remove linhas de índice/sumário com pontinhos (..... 12) e banners .gov
+    clean_lines = []
+    for ln in raw_txt.splitlines():
+        s_ln = ln.strip()
+        if re.search(r"\.{5,}", s_ln):
+            continue
+        if re.search(r"an official website of the united states|here's how you know|official websites use \.gov|secure \.gov websites", s_ln, re.IGNORECASE):
+            continue
+        clean_lines.append(ln)
+    return normalize_lines_ws("\n".join(clean_lines))
 
 
 def extract_meta_title(html_text: str) -> str:
     if not html_text:
         return ""
     soup = BeautifulSoup(html_text, "lxml")
-    h1 = soup.find("h1")
-    if h1 and h1.get_text(strip=True):
-        return normalize_ws(h1.get_text(" ", strip=True))
-    og = soup.find("meta", attrs={"property": "og:title"})
-    if og and og.get("content"):
-        return normalize_ws(og["content"])
-    if soup.title and soup.title.get_text(strip=True):
-        return normalize_ws(soup.title.get_text(" ", strip=True))
+    for cand in (
+        soup.find("h1").get_text(" ", strip=True) if soup.find("h1") else "",
+        soup.find("meta", attrs={"property": "og:title"}).get("content", "") if soup.find("meta", attrs={"property": "og:title"}) else "",
+        soup.title.get_text(" ", strip=True) if soup.title else "",
+    ):
+        t = normalize_ws(html_lib.unescape(str(cand or "")))
+        if len(t) > 3 and re.search(r"[A-Za-z0-9À-ÿ]{3,}", t):
+            return t
     return ""
 
 
 _SUMMARY_BOILERPLATE_RE = re.compile(
     r"proposal\s*&\s*award\s+policies|pappg|select\s+print\s+to\s+pdf|save\s+a\s+pdf\s+of\s+this\s+solicitation|"
     r"updated\s+its\s+research\s+security\s+policies|official\s+website\s+of\s+the\s+united\s+states|"
+    r"here's\s+how\s+you\s+know|official\s+websites\s+use\s+\.gov|secure\s+\.gov\s+websites|"
     r"skip\s+to\s+main\s+content|enable\s+javascript|utilizamos\s+cookies|pol[íi]tica\s+de\s+privacidade|"
+    r"pol[íi]tica\s+de\s+cookies|experi[êe]ncia\s+de\s+navega[çc][ãa]o|aceitar\s+(?:todos\s+os\s+)?cookies|"
     r"menu\s+de\s+acessibilidade|alto\s+contraste|vlibras|mapa\s+do\s+site|compartilhe\s+por|"
     r"navegador\s+n[ãa]o\s+consegue\s+exibir|todos\s+os\s+direitos\s+reservados|ir\s+para\s+o\s+conte[úu]do",
     re.IGNORECASE,
@@ -479,9 +498,9 @@ def extract_best_summary(
     clean_title = normalize_text(title)
 
     def _add_candidate(raw_txt: str, bonus: int = 0, order: int = 0) -> None:
-        txt = normalize_ws(re.sub(r"\s+", " ", str(raw_txt or "")))
+        txt = normalize_ws(html_lib.unescape(re.sub(r"\s+", " ", str(raw_txt or ""))))
         txt = re.sub(r"^\s*(?:Synopsis|Summary|Overview|Objeto|Do\s+Objeto|Resumo|Objetivo|Apresenta[çc][ãa]o)\s*[:\-–]\s*", "", txt, flags=re.IGNORECASE).strip()
-        if len(txt) < 40 or _SUMMARY_BOILERPLATE_RE.search(txt):
+        if len(txt) < 40 or _SUMMARY_BOILERPLATE_RE.search(txt) or re.search(r"\.{5,}", txt):
             return
         nt = normalize_text(txt)
         if not nt or nt in seen:

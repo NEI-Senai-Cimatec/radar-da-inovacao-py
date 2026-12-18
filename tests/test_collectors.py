@@ -180,3 +180,67 @@ def test_events_upsert_and_helpers(tmp_path):
     }])
     assert res2["saved"] == 0
     assert list_eventos(db)[0]["nome"] == "XI ENEI 2027 (Editado)"
+
+
+def test_value_extractor_embrapii_and_boilerplate_filters():
+    from app.collectors.transport import (
+        extract_best_summary,
+        extract_meta_title,
+        extract_structured_page_text,
+        parse_money_text,
+    )
+
+    embrapii_txt = (
+        "4. DOS RECURSOS FINANCEIROS\n"
+        "A EMBRAPII disponibilizará inicialmente R$ 12 milhões em recursos não reembolsáveis "
+        "para apoio a projetos de alta complexidade em Economia Circular."
+    )
+    assert parse_money_text(embrapii_txt, "Brasil") == 12000000.0
+
+    noisy_html = """
+    <html><head><title>.</title></head><body>
+      <div class="usa-banner">An official website of the United States government Here's how you know</div>
+      <main>
+        <p>1. OBJETO DA CHAMADA .................................................... 4</p>
+        <p>SELEÇÃO PÚBLICA MCTI/FINEP -&nbsp;Esta chamada visa selecionar propostas de PD&amp;I em IA.</p>
+      </main>
+    </body></html>
+    """
+    assert extract_meta_title(noisy_html) == ""
+    clean_txt = extract_structured_page_text(noisy_html)
+    assert "Official websites use" not in clean_txt
+    assert "United States government" not in clean_txt
+    assert "........" not in clean_txt
+    assert "&nbsp;" not in clean_txt
+
+    best = extract_best_summary(clean_txt, html_text=noisy_html, title="Chamada IA")
+    assert "selecionar propostas de PD&I" in best
+    assert "United States government" not in best
+
+
+def test_cleanup_stale_and_duplicate_opportunities(tmp_path):
+    from app.db.connection import Database
+    from app.db.repository import cleanup_stale_and_duplicate_opportunities, track_opportunity, upsert_opportunities
+    from app.db.schema import init_database
+
+    db = init_database(Database(db_path=str(tmp_path / "cleanup.sqlite"), database_url=""))
+    upsert_opportunities(db, [
+        {"id_registro": "manual:keep1", "entidade": "AEB", "fonte_oficial": "aeb", "titulo": ".", "link_detalhe": "https://www.gov.br/aeb/manual", "descricao_resumida": "Item manual protegido"},
+        {"id_registro": "aeb_dot", "entidade": "AEB", "fonte_oficial": "aeb", "titulo": ".", "link_detalhe": "https://www.gov.br/aeb/dot.pdf", "descricao_resumida": "Lixo ponto"},
+        {"id_registro": "aeb_dec", "entidade": "AEB", "fonte_oficial": "aeb", "titulo": "Decreto nº 9.739", "link_detalhe": "https://www.planalto.gov.br/ccivil_03/decreto/d9739.htm"},
+        {"id_registro": "embrapa_pe", "entidade": "Embrapa", "fonte_oficial": "embrapa", "titulo": "Pregão Eletrônico 05/2026 - Material de escritório"},
+        {"id_registro": "fapesp_menu", "entidade": "FAPESP", "fonte_oficial": "fapesp", "titulo": "Para as Empresas"},
+        {"id_registro": "darpa_rfi", "entidade": "DARPA (EUA)", "fonte_oficial": "darpa_quantum_benchmarking", "titulo": "RFI: Quantum Computing Workshops"},
+        {"id_registro": "heu_zombie", "entidade": "Horizon Europe", "fonte_oficial": "horizon_europe", "titulo": "HORIZON-CL4-2023-HUMAN-01", "descricao_resumida": "Consulte o edital para o objeto de financiamento."},
+        {"id_registro": "bndes_old", "entidade": "BNDES", "fonte_oficial": "bndes", "titulo": "CPSI nº 001/2026 – Desafio Saúde", "link_detalhe": "https://www.bndes.gov.br/wps/portal/site/home/!ut/p/z0/old", "ultima_atualizacao": "2026-12-17T10:00:00"},
+        {"id_registro": "bndes_new", "entidade": "BNDES", "fonte_oficial": "bndes", "titulo": "CPSI nº 001/2026 - Desafio Saúde", "descricao_resumida": "Resumo completo da contratação inovadora.", "valor_financiado": 2500000.0, "data_limite": "2027-03-30", "link_detalhe": "https://www.bndes.gov.br/chamadas/cpsi-001", "ultima_atualizacao": "2026-12-18T10:00:00"},
+    ])
+    track_opportunity(db, "bndes_old", "acompanhando")
+
+    stats = cleanup_stale_and_duplicate_opportunities(db)
+    assert stats["deleted_junk"] == 6
+    assert stats["deleted_duplicates"] == 1
+    remaining = {r["id_registro"] for r in db.query("SELECT id_registro FROM oportunidades")}
+    assert remaining == {"manual:keep1", "bndes_new"}
+    tracked = {r["id_oportunidade"] for r in db.query("SELECT id_oportunidade FROM editais_rastreados")}
+    assert tracked == {"bndes_new"}

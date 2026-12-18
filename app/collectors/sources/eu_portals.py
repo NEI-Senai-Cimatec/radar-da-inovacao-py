@@ -1,6 +1,7 @@
 """Coletores europeus: Horizon Europe, ERC, EU Quantum e ESA Space Solutions."""
 from __future__ import annotations
 
+import html as html_lib
 import json
 import re
 import time
@@ -229,8 +230,8 @@ def _run_eu_portal_query(
         call_id = entry["call_id"]
         topic_id = _extract_topic_id(md, _first_val(md.get("esST_URL")) or str(item.get("url") or ""))
         titulo = _first_val(md.get("title") or md.get("callTitle") or item.get("title") or item.get("summary") or topic_id or call_id).strip()
-        raw_desc = re.sub(r"<[^>]+>", " ", _first_val(md.get("descriptionByte")))
-        desc = normalize_ws(raw_desc.replace("&amp;", "&").replace("&nbsp;", " "))
+        raw_desc = html_lib.unescape(re.sub(r"<[^>]+>", " ", _first_val(md.get("descriptionByte"))))
+        desc = normalize_ws(raw_desc)
         start_s = _first_val(md.get("startDate")).split("T")[0]
         dl = _parse_eu_deadline(md.get("deadlineDate") or md.get("deadlineDatesLong") or md.get("deadlineDates"))
         is_fc = False
@@ -251,7 +252,9 @@ def _run_eu_portal_query(
             if not budget and budget_td:
                 budget = budget_td
             if desc_td and len(desc_td) > len(desc):
-                desc = desc_td
+                desc = html_lib.unescape(desc_td)
+        if (not dl and not desc) and re.search(r"-(?:2021|2022|2023|2024)-", f"{titulo} {topic_id} {call_id}"):
+            continue
         det_url = _clean_eu_portal_url(_first_val(md.get("esST_URL")) or str(item.get("url") or ""), topic_id)
         records.append(make_base_record(
             id_registro=make_id(source_id if source_id != "horizon_europe" else "heu", call_id or topic_id or titulo),

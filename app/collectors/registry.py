@@ -44,7 +44,7 @@ from app.collectors.sources.us_federal import (
     collect_nsf_qise,
 )
 from app.config import get_settings
-from app.db.repository import log_collection, log_metric, reset_opportunities_db, upsert_opportunities
+from app.db.repository import cleanup_stale_and_duplicate_opportunities, log_collection, log_metric, reset_opportunities_db, upsert_opportunities
 from app.domain.adherence import derive_campus_from_levels, ensure_nucleus_levels
 from app.domain.status import derive_status_row
 from app.domain.text_search import make_hash, normalize_text
@@ -275,10 +275,18 @@ def collect_all_sources(
             results_summary.append({"fonte": sid, "status": log_st, "n_registros": len(recs)})
             _write_status(sid, "collecting")
 
+    cleanup_stats: dict[str, int] = {"deleted_junk": 0, "deleted_duplicates": 0, "total_deleted": 0}
+    if source_ids is None:
+        try:
+            cleanup_stats = cleanup_stale_and_duplicate_opportunities(db)
+        except Exception:
+            pass
+
     _write_status("", "done")
     return {
         "total_sources": total,
         "total_saved": total_saved,
         "failed_sources": failed_sources,
         "summary": results_summary,
+        "cleanup": cleanup_stats,
     }
