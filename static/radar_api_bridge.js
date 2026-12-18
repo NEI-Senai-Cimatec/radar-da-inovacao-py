@@ -326,8 +326,8 @@
         return ((Number(a.score_aderencia) || 0) - (Number(b.score_aderencia) || 0)) * mult;
       }
       if (col === "prazo") {
-        var da = String(a.data_limite || "").trim();
-        var db = String(b.data_limite || "").trim();
+        var da = String(a.data_limite || a.proximo_corte || "").trim();
+        var db = String(b.data_limite || b.proximo_corte || "").trim();
         if (!da && !db) return 0;
         if (!da) return 1;
         if (!db) return -1;
@@ -376,13 +376,20 @@
       var origTag = r.valor_original_display ? '<div class="small text-muted">(' + esc(r.valor_original_display) + ")</div>" : "";
       var valCol = '<td class="text-nowrap">' + (r.valor_brl ? "<b>" + esc(r.valor_display) + "</b>" : '<span class="text-muted">' + esc(r.valor_display) + "</span>") + origTag + "</td>";
       var campiCol = showObjeto ? "" : '<td class="small">' + ((r.eco_units && r.eco_units.length) ? esc(r.eco_units.join(", ")) : '<span class="text-muted">A classificar</span>') + "</td>";
+      var prazoHtml = bandLightHtml(r.band) + " " + esc(r.data_limite_fmt);
+      if (r.data_limite_fmt === "Não informado" && (r.prazo_tipo === "continuo" || r.fluxo_continuo)) {
+        prazoHtml = '<span class="lz lzg" title="Fluxo contínuo"></span> Fluxo contínuo' +
+          (r.proximo_corte_fmt && r.proximo_corte_fmt !== "Não informado"
+            ? '<div class="small text-muted">Corte: ' + esc(r.proximo_corte_fmt) + "</div>"
+            : "");
+      }
       return "<tr>" +
         '<td><button type="button" class="' + starCls + '" data-star-id="' + esc(r.id_registro) + '">' + starChar + "</button></td>" +
         '<td><a href="javascript:void(0)" role="button" class="opp-link fw-semibold" data-open-id="' + esc(r.id_registro) + '">' + esc(r.titulo) + "</a>" +
         '<div class="small text-muted">' + esc(r.abrangencia) + "</div></td>" +
         "<td>" + esc(r.entidade) + "</td>" +
         midCol +
-        '<td class="text-nowrap">' + bandLightHtml(r.band) + " " + esc(r.data_limite_fmt) + "</td>" +
+        '<td class="text-nowrap">' + prazoHtml + "</td>" +
         valCol +
         campiCol +
         '<td><b>' + esc(r.score_aderencia) + '%</b> <span class="small text-muted">' + esc(r.aderencia_nivel) + "</span></td>" +
@@ -763,19 +770,41 @@
       }).join("") + "</tbody></table>";
   }
 
+  function statusBadgeHtml(st) {
+    var s = String(st || "pendente").toLowerCase();
+    if (s === "sucesso") return '<span class="badge bg-success">OK</span>';
+    if (s === "suspeito") return '<span class="badge bg-warning text-dark">Suspeito ⚠</span>';
+    if (s === "erro") return '<span class="badge bg-danger">Erro</span>';
+    if (s === "vazio") return '<span class="badge bg-secondary">Vazio</span>';
+    return '<span class="badge bg-light text-dark border">' + esc(s) + "</span>";
+  }
+
   async function refreshCollectionTab() {
     var data = await apiFetch("/api/collect/sources");
     var st = await apiFetch("/api/collect/status");
+    var hs = data.health_summary || {};
     if (el("collection_status_ui")) {
       el("collection_status_ui").innerHTML =
-        '<div class="alert alert-info mb-0">Fontes monitoradas: <b>' + esc(data.total) + "</b> · Status atual: <b>" +
-        esc(st.phase || "idle") + "</b> (" + esc(st.completed || 0) + "/" + esc(st.total || 0) + ")</div>";
+        '<div class="alert alert-info mb-0 d-flex flex-wrap gap-3 align-items-center justify-content-between">' +
+        '<div>Fontes monitoradas: <b>' + esc(data.total) + '</b> · Status atual: <b>' +
+        esc(st.phase || "idle") + "</b> (" + esc(st.completed || 0) + "/" + esc(st.total || 0) + ")</div>" +
+        '<div class="d-flex flex-wrap gap-2">' +
+        '<span class="badge bg-success">Saudáveis: ' + esc(hs.saudaveis || 0) + "</span>" +
+        '<span class="badge bg-warning text-dark">Suspeitas: ' + esc(hs.suspeitas || 0) + "</span>" +
+        '<span class="badge bg-danger">Com erro: ' + esc(hs.com_erro || 0) + "</span>" +
+        '<span class="badge bg-secondary">Vazias: ' + esc(hs.vazias || 0) + "</span>" +
+        "</div></div>";
     }
     if (el("admin_sources_table")) {
-      el("admin_sources_table").innerHTML = '<table class="table table-sm table-hover"><thead><tr><th>ID</th><th>Fonte</th><th>País</th><th>Método</th><th>URL</th></tr></thead><tbody>' +
+      el("admin_sources_table").innerHTML = '<table class="table table-sm table-hover align-middle"><thead><tr><th>ID</th><th>Fonte</th><th>Saúde</th><th>Ativos / Últ.</th><th>Última coleta</th><th>Diagnóstico</th><th>URL</th></tr></thead><tbody>' +
         (data.sources || []).map(function (s) {
-          return "<tr><td><code>" + esc(s.id_fonte) + "</code></td><td><b>" + esc(s.sigla) + "</b> - " + esc(s.nome_fonte) + "</td><td>" +
-            esc(s.pais) + "</td><td>" + esc(s.metodo_coleta) + '</td><td><a href="' + esc(s.url_oportunidades) + '" target="_blank">Abrir</a></td></tr>';
+          var rowCls = s.last_status === "suspeito" ? ' class="table-warning"' : (s.last_status === "erro" ? ' class="table-danger"' : "");
+          return "<tr" + rowCls + "><td><code>" + esc(s.id_fonte) + "</code></td><td><b>" + esc(s.sigla) + "</b> - " + esc(s.nome_fonte) +
+            ' <span class="small text-muted">(' + esc(s.pais) + ")</span></td><td>" + statusBadgeHtml(s.last_status) +
+            "</td><td class=\"text-nowrap\"><b>" + esc(s.active_count || 0) + "</b> / " + esc(s.last_count || 0) + "</td>" +
+            '<td class="small text-nowrap">' + esc((s.last_run || "-").slice(0, 16)) + "</td>" +
+            '<td class="small">' + esc((s.last_msg || "-").slice(0, 90)) + "</td>" +
+            '<td><a href="' + esc(s.url_oportunidades) + '" target="_blank">Abrir</a></td></tr>';
         }).join("") + "</tbody></table>";
     }
   }
@@ -783,9 +812,10 @@
   async function refreshLogsTab() {
     var data = await apiFetch("/api/logs");
     if (el("logs_table")) {
-      el("logs_table").innerHTML = '<table class="table table-sm"><thead><tr><th>Data</th><th>Fonte</th><th>Status</th><th>Registros</th><th>Mensagem</th></tr></thead><tbody>' +
+      el("logs_table").innerHTML = '<table class="table table-sm align-middle"><thead><tr><th>Data</th><th>Fonte</th><th>Status</th><th>Registros</th><th>Mensagem</th></tr></thead><tbody>' +
         (data.collection_logs || []).map(function (l) {
-          return "<tr><td>" + esc(l.data_execucao) + "</td><td>" + esc(l.fonte) + "</td><td>" + esc(l.status_execucao) + "</td><td>" +
+          var rowCls = l.status_execucao === "suspeito" ? ' class="table-warning"' : (l.status_execucao === "erro" ? ' class="table-danger"' : "");
+          return "<tr" + rowCls + "><td>" + esc(l.data_execucao) + "</td><td>" + esc(l.fonte) + "</td><td>" + statusBadgeHtml(l.status_execucao) + "</td><td>" +
             esc(l.n_registros) + "</td><td>" + esc(l.mensagem) + "</td></tr>";
         }).join("") + "</tbody></table>";
     }

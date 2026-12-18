@@ -303,6 +303,158 @@ def evaluate_all_nuclei_for_row(row: dict[str, Any], use_ai: bool = False) -> di
     return r
 
 
+def _source_mentions_value(source_text: str, val: float) -> bool:
+    """Confirma que há lastro numérico compatível no texto fonte para evitar alucinações de valor."""
+    if not source_text or val <= 0 or val > 5e11:
+        return False
+    digits = re.findall(r"\d+", source_text)
+    if not digits:
+        return False
+    first_sig = str(int(round(val))).rstrip("0") or str(int(round(val)))
+    if first_sig in source_text.replace(".", "").replace(",", ""):
+        return True
+    # Aceita escala escrita por extenso (milhões/mil/million)
+    for mult in (1_000_000_000, 1_000_000, 1_000):
+        scaled = val / mult
+        if scaled >= 1 and abs(scaled - round(scaled)) < 0.05:
+            if str(int(round(scaled))) in digits:
+                return True
+    return False
+
+
+def extract_missing_fields_with_ai(row: dict[str, Any]) -> dict[str, Any]:
+    """Extração híbrida por campo via IA (valor global, prazo/corte, resumo) quando regex falha ou texto está ambíguo."""
+    r = dict(row)
+    tit = str(r.get("titulo") or "").strip()
+    cur_desc = str(r.get("descricao_resumida") or "").strip()
+    src_text = "\n\n".join(
+        str(r.get(k) or "").strip()
+        for k in ("texto_bruto", "descricao_completa", "descricao_resumida", "observacoes")
+        if str(r.get(k) or "").strip()
+    )
+    if len(src_text) < 100 or not ai_available():
+        return r
+
+    cur_val = r.get("valor_financiado")
+    ambiguous_small_val = (
+        isinstance(cur_val, (int, float))
+        and 0 < float(cur_val) < 50_000
+        and bool(re.search(r"milh[õo]es|million|valor\s+global|or[çc]amento\s+total", src_text, re.IGNORECASE))
+    )
+    need_val = (cur_val is None) or ambiguous_small_val
+    need_sum = (
+        len(cur_desc) < 45
+        or cur_desc.lower() == tit.lower()
+        or "official websites use .gov" in cur_desc.lower()
+        or bool(re.match(r"^[\d.\s\-–]+$", cur_desc))
+    )
+    need_dl = (r.get("data_limite") is None and not r.get("fluxo_continuo")) or not r.get("prazo_trecho")
+    if not (need_val or need_sum or need_dl):
+        return r
+
+    prompt = (
+        "Extraia APENAS informações explicitamente presentes no texto abaixo deste edital de fomento. "
+        "NÃO invente valores ou datas; use null quando não constar.\n"
+        "Regras:\n"
+        "- valor_global: número decimal do orçamento total da chamada (ou teto por projeto se não houver global). Não confunda número de vagas/ano/processo com valor.\n"
+        "- moeda: 'BRL', 'USD', 'EUR' ou 'GBP' (ou null).\n"
+        "- data_limite: data final de submissão no formato 'YYYY-MM-DD' (ou null).\n"
+        "- prazo_tipo: 'prazo', 'continuo' ou 'indefinido'.\n"
+        "- proximo_corte: próxima data de corte/rodada 'YYYY-MM-DD' caso seja fluxo contínuo (ou null).\n"
+        "- prazo_trecho: trecho literal curto (até 200 caracteres) que comprova o prazo ou fluxo contínuo (ou null).\n"
+        "- resumo_objeto: resumo objetivo em português do objeto de financiamento (150 a 450 caracteres), sem cabeçalhos ou texto de navegação.\n"
+        "Responda SOMENTE JSON válido.\n\n"
+        f"Título: {tit}\nPaís: {r.get('pais_origem') or 'Brasil'}\nTexto:\n{trim_for_ai(src_text, max_chars=5500)}"
+    )
+    raw, prov = ai_request_with_fallback(prompt, system_prompt="Você é um extrator rigoroso de metadados de editais. Responda somente JSON válido.")
+    if not raw:
+        return r
+
+    m = re.search(r"\{.*\}", raw, re.DOTALL)
+    if not m:
+        return r
+    try:
+        parsed = json.loads(m.group(0))
+    except Exception:
+        return r
+    if not isinstance(parsed, dict):
+        return r
+
+    flags: dict[str, Any] = {}
+    if isinstance(r.get("campos_inferidos_ia"), str) and r["campos_inferidos_ia"].strip().startswith("{"):
+        try:
+            flags = json.loads(r["campos_inferidos_ia"])
+        except Exception:
+            flags = {}
+    elif isinstance(r.get("campos_inferidos_ia"), dict):
+        flags = dict(r["campos_inferidos_ia"])
+
+    if need_val and parsed.get("valor_global") not in (None, "", 0):
+        try:
+            cand_v = float(parsed["valor_global"])
+            if cand_v > 0 and _source_mentions_value(src_text, cand_v):
+                if cur_val is None or (ambiguous_small_val and cand_v >= 50_000):
+                    r["valor_financiado"] = cand_v
+                    if parsed.get("moeda") in {"BRL", "USD", "EUR", "GBP"} and not r.get("moeda"):
+                        r["moeda"] = parsed["moeda"]
+                    flags["valor_ia"] = True
+        except (TypeError, ValueError):
+            pass
+
+    if need_dl:
+        dl_s = str(parsed.get("data_limite") or "").strip()[:10]
+        if re.match(r"^\d{4}-\d{2}-\d{2}$", dl_s) and not r.get("data_limite"):
+            r["data_limite"] = dl_s
+            flags["prazo_ia"] = True
+        pc_s = str(parsed.get("proximo_corte") or "").strip()[:10]
+        if re.match(r"^\d{4}-\d{2}-\d{2}$", pc_s) and not r.get("proximo_corte"):
+            r["proximo_corte"] = pc_s
+        pt = str(parsed.get("prazo_tipo") or "").strip().lower()
+        if pt in {"prazo", "continuo", "indefinido"} and not r.get("prazo_tipo"):
+            r["prazo_tipo"] = pt
+            if pt == "continuo":
+                r["fluxo_continuo"] = 1
+        tr = str(parsed.get("prazo_trecho") or "").strip()
+        if tr and not r.get("prazo_trecho"):
+            r["prazo_trecho"] = tr[:240]
+
+    resumo = str(parsed.get("resumo_objeto") or "").strip()
+    if need_sum and len(resumo) >= 35 and resumo.lower() != tit.lower():
+        r["descricao_resumida"] = resumo[:700]
+        flags["resumo_ia"] = True
+
+    if flags:
+        flags["provider"] = prov
+        r["campos_inferidos_ia"] = json.dumps(flags, ensure_ascii=False)
+    return r
+
+
+def enrich_missing_metadata_with_ai(rows: list[dict[str, Any]], max_calls: int = 12, workers: int = 4) -> list[dict[str, Any]]:
+    """Preenche lacunas de valor/prazo/objeto com IA apenas nos registros incompletos (limitado por execução)."""
+    if not rows or not ai_available():
+        return rows
+    to_idx: list[int] = []
+    for i, r in enumerate(rows):
+        if len(to_idx) >= max_calls:
+            break
+        desc = str(r.get("descricao_resumida") or "").strip()
+        if (
+            r.get("valor_financiado") is None
+            or (r.get("data_limite") is None and not r.get("fluxo_continuo"))
+            or len(desc) < 45
+            or desc.lower() == str(r.get("titulo") or "").strip().lower()
+        ):
+            to_idx.append(i)
+    if not to_idx:
+        return rows
+    out = list(rows)
+    with ThreadPoolExecutor(max_workers=max(1, min(workers, len(to_idx)))) as pool:
+        fixed = list(pool.map(extract_missing_fields_with_ai, [out[i] for i in to_idx]))
+    for idx, new_row in zip(to_idx, fixed):
+        out[idx] = new_row
+    return out
+
+
 def enrich_records_parallel(rows: list[dict[str, Any]], use_ai: bool = False, workers: int = 4) -> list[dict[str, Any]]:
     if not rows:
         return []

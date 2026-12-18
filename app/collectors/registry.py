@@ -19,6 +19,7 @@ from app.collectors.sources.br_regional import (
     collect_bnb_fundeci,
     collect_bnb_hubine,
     collect_codevasf,
+    collect_fapemig,
     collect_faperj,
     collect_fapesp,
     collect_funcap,
@@ -46,10 +47,11 @@ from app.collectors.sources.us_federal import (
 from app.config import get_settings
 from app.db.repository import cleanup_stale_and_duplicate_opportunities, log_collection, log_metric, reset_opportunities_db, upsert_opportunities
 from app.domain.adherence import derive_campus_from_levels, ensure_nucleus_levels
+from app.domain.schedule import infer_schedule_metadata
 from app.domain.status import derive_status_row
 from app.domain.text_search import make_hash, normalize_text
 from app.domain.validation import filter_validated, infer_campus_candidates, make_source_diagnostics
-from app.services.ai_client import enrich_records_parallel, translate_records_to_pt_br
+from app.services.ai_client import enrich_missing_metadata_with_ai, enrich_records_parallel, translate_records_to_pt_br
 
 CollectorFn = Callable[[dict[str, Any], int, int], dict[str, Any]]
 
@@ -79,6 +81,7 @@ COLLECTOR_REGISTRY: dict[str, CollectorFn] = {
     "sebrae": collect_sebrae,
     "fapesp": collect_fapesp,
     "faperj": collect_faperj,
+    "fapemig": collect_fapemig,
     "ics": collect_ics,
     "uk_pact": collect_uk_pact,
     "horizon_europe": collect_horizon_europe,
@@ -128,6 +131,15 @@ def finalize_records(records: list[dict[str, Any]], fonte_oficial: str | None = 
         r["status_oportunidade"] = st
         if dl and not r.get("data_limite"):
             r["data_limite"] = dl
+        sched_meta = infer_schedule_metadata(r)
+        if not r.get("prazo_tipo"):
+            r["prazo_tipo"] = sched_meta["prazo_tipo"]
+        if not r.get("proximo_corte") and sched_meta.get("proximo_corte"):
+            r["proximo_corte"] = sched_meta["proximo_corte"]
+        if not r.get("prazo_trecho") and sched_meta.get("prazo_trecho"):
+            r["prazo_trecho"] = sched_meta["prazo_trecho"]
+        if r.get("prazo_tipo") == "continuo" and not r.get("fluxo_continuo"):
+            r["fluxo_continuo"] = 1
         if not r.get("hash_deduplicacao"):
             r["hash_deduplicacao"] = make_hash(r.get("entidade"), normalize_text(r.get("titulo")), r.get("link_detalhe") or r.get("link_origem"))
         if not r.get("id_registro"):
@@ -158,6 +170,13 @@ def collect_source(source_row: dict[str, Any], max_pages: int = 5, max_records: 
     try:
         res = fn(source_row, max_pages, eff_max)
         recs = finalize_records(res.get("records") or [], fonte_oficial=sid)
+        if recs and not os.getenv("PYTEST_CURRENT_TEST") and os.getenv("AI_EXTRACT_FIELDS", "true").lower() != "false":
+            recs = enrich_missing_metadata_with_ai(recs)
+            for idx_r, r_item in enumerate(recs):
+                st_new, dl_new = derive_status_row(r_item)
+                r_item["status_oportunidade"] = st_new
+                if dl_new and not r_item.get("data_limite"):
+                    r_item["data_limite"] = dl_new
         if recs and (use_ai or os.getenv("AI_VERIFY_METADATA", "").lower() == "true"):
             recs = enrich_records_parallel(recs, use_ai=use_ai)
         if recs:
@@ -214,11 +233,27 @@ def collect_all_sources(
     if reset_db:
         reset_opportunities_db(db)
 
+    prev_counts: dict[str, int] = {}
+    if not reset_db:
+        try:
+            avail_opp_cols = set(db.list_columns("oportunidades"))
+            excl_clause = "COALESCE(data_exclusao, '') = '' AND " if "data_exclusao" in avail_opp_cols else ""
+            for row_cnt in db.query(
+                f"SELECT fonte_oficial, COUNT(*) AS n FROM oportunidades "
+                f"WHERE {excl_clause}status_oportunidade IN ('aberto', 'encerrando', 'em_breve') "
+                "GROUP BY fonte_oficial"
+            ):
+                if row_cnt.get("fonte_oficial"):
+                    prev_counts[str(row_cnt["fonte_oficial"])] = int(row_cnt.get("n") or 0)
+        except Exception:
+            prev_counts = {}
+
     total = len(sources)
     workers = max(1, min(settings["scrape_workers"], total or 1))
     completed = 0
     total_saved = 0
     failed_sources: list[dict[str, Any]] = []
+    suspect_sources: list[dict[str, Any]] = []
     results_summary: list[dict[str, Any]] = []
 
     def _write_status(cur_src: str, phase: str) -> None:
@@ -270,6 +305,14 @@ def collect_all_sources(
                 failed_sources.append({"fonte": sid, "motivo": out.get("error") or diag.get("mensagem") or st})
 
             msg = out.get("error") or diag.get("mensagem") or f"{len(recs)} oportunidades coletadas"
+            prev_active = prev_counts.get(sid, 0)
+            if not recs and prev_active > 0:
+                if log_st == "vazio":
+                    log_st = "suspeito"
+                    msg = f"0 editais coletados (havia {prev_active} ativos anteriormente — verificar site oficial)"
+                    suspect_sources.append({"fonte": sid, "anteriores": prev_active, "motivo": msg})
+                elif log_st == "erro":
+                    msg = f"{msg} (havia {prev_active} ativos anteriormente)"
             log_collection(db, sid, src.get("metodo_coleta") or "html", log_st, msg, n_paginas=out.get("paginas", 0), n_registros=len(recs), url=src.get("url_oportunidades"))
             log_metric(db, sid, "scrape_latency", float(out.get("latency") or 0.0))
             results_summary.append({"fonte": sid, "status": log_st, "n_registros": len(recs)})
@@ -287,6 +330,7 @@ def collect_all_sources(
         "total_sources": total,
         "total_saved": total_saved,
         "failed_sources": failed_sources,
+        "suspect_sources": suspect_sources,
         "summary": results_summary,
         "cleanup": cleanup_stats,
     }

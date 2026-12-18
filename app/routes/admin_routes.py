@@ -96,10 +96,57 @@ def remove_category(tipo: str, nome: str, user: dict[str, Any] = Depends(require
     return {"success": True, "items": get_user_categories(db)}
 
 
+def _build_sources_health(snap: dict[str, Any]) -> dict[str, Any]:
+    latest_log: dict[str, dict[str, Any]] = {}
+    for lg in snap.get("logs") or []:
+        f = str(lg.get("fonte") or "").strip().lower()
+        if f and f not in latest_log:
+            latest_log[f] = lg
+
+    active_by_src: dict[str, int] = {}
+    for o in snap.get("opportunities") or []:
+        if o.get("derived_status") in {"aberto", "encerrando", "em_breve"}:
+            f = str(o.get("fonte_oficial") or "").strip().lower()
+            if f:
+                active_by_src[f] = active_by_src.get(f, 0) + 1
+
+    enriched = []
+    counts = {"saudaveis": 0, "suspeitas": 0, "com_erro": 0, "vazias": 0}
+    for s in snap.get("sources") or []:
+        sid = str(s.get("id_fonte") or "").strip().lower()
+        lg = latest_log.get(sid) or {}
+        st = str(lg.get("status_execucao") or "pendente").strip().lower()
+        n_reg = lg.get("n_registros")
+        act = active_by_src.get(sid, 0)
+        if st == "sucesso":
+            counts["saudaveis"] += 1
+        elif st == "suspeito":
+            counts["suspeitas"] += 1
+        elif st == "erro":
+            counts["com_erro"] += 1
+        elif st == "vazio":
+            counts["vazias"] += 1
+        enriched.append({
+            **s,
+            "last_status": st,
+            "last_count": int(n_reg) if n_reg is not None else 0,
+            "last_msg": str(lg.get("mensagem") or ""),
+            "last_run": str(lg.get("data_execucao") or ""),
+            "active_count": act,
+        })
+    return {"sources": enriched, "total": len(enriched), "health_summary": counts}
+
+
 @router.get("/collect/sources")
 def list_sources(user: dict[str, Any] = Depends(require_full_access)) -> dict[str, Any]:
     snap = get_portfolio_snapshot()
-    return {"sources": snap["sources"], "total": len(snap["sources"])}
+    return _build_sources_health(snap)
+
+
+@router.get("/sources/health")
+def sources_health(user: dict[str, Any] = Depends(require_user)) -> dict[str, Any]:
+    snap = get_portfolio_snapshot()
+    return _build_sources_health(snap)
 
 
 @router.get("/collect/status")

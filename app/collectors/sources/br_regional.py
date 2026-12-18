@@ -142,47 +142,7 @@ def collect_bnb_hubine(source_row: dict[str, Any], max_pages: int = 3, max_recor
     return {"records": records, "paginas": 1, "state": "sucesso" if records else "vazio_confirmado"}
 
 
-def collect_ics(source_row: dict[str, Any], max_pages: int = 3, max_records: int = 20) -> dict[str, Any]:
-    url = source_row.get("url_oportunidades") or "https://climaesociedade.org/editais/"
-    res = safe_request_page(url, timeout=20.0, use_browser_fallback=True)
-    if not res.get("ok"):
-        return {"records": [], "paginas": 0, "state": "erro_rede"}
-    soup = BeautifulSoup(res["html"], "lxml")
-    records: list[dict[str, Any]] = []
-    seen_urls: set[str] = set()
-    for a in soup.select("a[href*='/edital/']"):
-        href = resolve_url(url, a.get("href"))
-        tit = normalize_ws(a.get_text(" ", strip=True))
-        if not href or not tit or len(tit) < 10 or href in seen_urls:
-            continue
-        seen_urls.add(href)
-        det = safe_request_page(href, timeout=15.0)
-        det_txt = extract_structured_page_text(det["html"])[:15000] if det.get("ok") else ""
-        sched = resolve_schedule([{"events": extract_labeled_events(det_txt), "ordem": 1}]) if det_txt else {}
-        dl_s = str(sched.get("data_limite") or "")[:10] or None
-        is_closed = bool(re.search(r"inscri[çc][õo]es\s+encerradas|edital\s+encerrado|chamada\s+encerrada", det_txt[:1500], re.IGNORECASE))
-        st_op = "encerrado" if (is_closed or (dl_s and dl_s < status_today().isoformat())) else ("aberto" if dl_s else "desconhecido")
-        records.append(make_base_record(
-            id_registro=make_id("ics", href, tit),
-            entidade="iCS",
-            pais_origem="Brasil",
-            titulo=tit,
-            descricao_resumida=det_txt[:450] if det_txt else tit,
-            descricao_completa=det_txt[:4000] if det_txt else None,
-            texto_bruto=det_txt[:15000] if det_txt else None,
-            tipo_oportunidade="Fomento à pesquisa",
-            instituicao_financiadora="Instituto Clima e Sociedade (iCS)",
-            data_limite=dl_s,
-            status_oportunidade=st_op,
-            link_origem=url,
-            link_detalhe=href,
-            idioma="pt",
-            localidade="Brasil",
-            fonte_oficial="ics",
-        ))
-        if len(records) >= max_records:
-            break
-    return {"records": records, "paginas": 1, "state": "sucesso" if records else "vazio_confirmado"}
+
 
 
 def collect_funcap(source_row: dict[str, Any], max_pages: int = 3, max_records: int = 20) -> dict[str, Any]:
@@ -580,47 +540,7 @@ def collect_fapesp(source_row: dict[str, Any], max_pages: int = 3, max_records: 
     return {"records": records, "paginas": 1, "state": "sucesso" if records else "vazio_confirmado"}
 
 
-def collect_ics(source_row: dict[str, Any], max_pages: int = 3, max_records: int = 20) -> dict[str, Any]:
-    url = source_row.get("url_oportunidades") or "https://climaesociedade.org/editais/"
-    res = safe_request_page(url, timeout=20.0, use_browser_fallback=True)
-    if not res.get("ok"):
-        return {"records": [], "paginas": 0, "state": "erro_rede"}
-    soup = BeautifulSoup(res["html"], "lxml")
-    records: list[dict[str, Any]] = []
-    seen_urls: set[str] = set()
-    for a in soup.select("a[href*='/edital/']"):
-        href = resolve_url(url, a.get("href"))
-        tit = normalize_ws(a.get_text(" ", strip=True))
-        if not href or not tit or len(tit) < 10 or href in seen_urls:
-            continue
-        seen_urls.add(href)
-        det = safe_request_page(href, timeout=15.0)
-        det_txt = extract_structured_page_text(det["html"])[:15000] if det.get("ok") else ""
-        sched = resolve_schedule([{"events": extract_labeled_events(det_txt), "ordem": 1}]) if det_txt else {}
-        dl_s = str(sched.get("data_limite") or "")[:10] or None
-        is_closed = bool(re.search(r"inscri[çc][õo]es\s+encerradas|edital\s+encerrado|chamada\s+encerrada", det_txt[:1500], re.IGNORECASE))
-        st_op = "encerrado" if (is_closed or (dl_s and dl_s < status_today().isoformat())) else ("aberto" if dl_s else "desconhecido")
-        records.append(make_base_record(
-            id_registro=make_id("ics", href, tit),
-            entidade="iCS",
-            pais_origem="Brasil",
-            titulo=tit,
-            descricao_resumida=det_txt[:450] if det_txt else tit,
-            descricao_completa=det_txt[:4000] if det_txt else None,
-            texto_bruto=det_txt[:15000] if det_txt else None,
-            tipo_oportunidade="Fomento à pesquisa",
-            instituicao_financiadora="Instituto Clima e Sociedade (iCS)",
-            data_limite=dl_s,
-            status_oportunidade=st_op,
-            link_origem=url,
-            link_detalhe=href,
-            idioma="pt",
-            localidade="Brasil",
-            fonte_oficial="ics",
-        ))
-        if len(records) >= max_records:
-            break
-    return {"records": records, "paginas": 1, "state": "sucesso" if records else "vazio_confirmado"}
+
 
 
 def collect_faperj(source_row: dict[str, Any], max_pages: int = 3, max_records: int = 20) -> dict[str, Any]:
@@ -729,4 +649,147 @@ def collect_ics(source_row: dict[str, Any], max_pages: int = 3, max_records: int
         ))
         if len(records) >= max_records:
             break
+    return {"records": records, "paginas": 1, "state": "sucesso" if records else "vazio_confirmado"}
+
+
+def collect_fapemig(source_row: dict[str, Any], max_pages: int = 3, max_records: int = 20) -> dict[str, Any]:
+    """Coletor dedicado FAPEMIG via API REST WP oficial (fapemig-chamadas-e-editais/v1/chamadas)."""
+    api_base = "https://api.site.fapemig.br/wp-json/fapemig-chamadas-e-editais/v1/chamadas"
+    headers = build_scrape_headers(accept="application/json, */*")
+    items: list[dict[str, Any]] = []
+    seen_ids: set[int] = set()
+
+    with httpx.Client(timeout=20.0) as client:
+        for st_param in ("aberta", "fluxo_continuo", ""):
+            if len(items) >= max_records:
+                break
+            params = f"?per_page={min(30, max(10, max_records))}"
+            if st_param:
+                params += f"&status_chamada={st_param}"
+            try:
+                r = client.get(f"{api_base}{params}", headers=headers)
+                if r.status_code != 200 or not r.content:
+                    continue
+                for it in (r.json().get("data") or []):
+                    cid = int(it.get("id") or 0)
+                    if cid and cid in seen_ids:
+                        continue
+                    if cid:
+                        seen_ids.add(cid)
+                    items.append(it)
+                    if len(items) >= max_records:
+                        break
+            except Exception:
+                continue
+
+    if not items:
+        return {"records": [], "paginas": 0, "state": "erro_rede", "mensagem": "API FAPEMIG indisponível"}
+
+    records: list[dict[str, Any]] = []
+    today = status_today()
+    for it in items[:max_records]:
+        tit = normalize_ws(it.get("titulo") or "")
+        if not tit:
+            continue
+        slug = str(it.get("slug") or "").strip()
+        det_u = f"https://fapemig.br/oportunidades/chamadas-e-editais/{slug}" if slug else "https://fapemig.br/oportunidades/chamadas-e-editais"
+        st_cham = str(it.get("status_chamada") or "").strip().lower()
+        fluxo_tp = str(it.get("fluxo_tipo") or "").strip().lower()
+        is_fc = st_cham == "fluxo_continuo" or fluxo_tp == "continuo"
+
+        raw_desc = normalize_ws(re.sub(r"<[^>]+>", " ", str(it.get("descricao_chamada") or "")))
+        elig_txt = normalize_ws(re.sub(r"<[^>]+>", " ", str(it.get("quem_pode_participar") or "")))
+        fin_txt = normalize_ws(re.sub(r"<[^>]+>", " ", str(it.get("o_que_pode_ser_financiado") or "")))
+        full_txt = "\n\n".join(x for x in (raw_desc, elig_txt, fin_txt) if x) or tit
+
+        val_fin: float | None = None
+        raw_val = it.get("valor")
+        if raw_val not in (None, "", 0):
+            try:
+                num_v = float(str(raw_val).replace(",", "."))
+                if num_v > 0:
+                    val_fin = num_v
+            except ValueError:
+                pass
+        if val_fin is None:
+            val_fin = parse_money_text(full_txt, pais_origem="Brasil")
+
+        pub = parse_date_safe(str(it.get("data_publicacao") or "").split(" ")[0])
+        ab = parse_date_safe(str(it.get("data_inicio_submissao") or "").split(" ")[0])
+        dl = parse_date_safe(str(it.get("data_fim_submissao") or "").split(" ")[0])
+
+        cron_list = it.get("cronograma") if isinstance(it.get("cronograma"), list) else []
+        prazo_trecho: str | None = None
+        proximo_corte: str | None = None
+        future_cuts: list[str] = []
+        for cr in cron_list:
+            cdesc = normalize_ws(cr.get("descricao") or "")
+            ctipo = normalize_ws(cr.get("tipo") or "")
+            cdata = normalize_ws(cr.get("data_e_hora") or "")
+            if not cdata:
+                continue
+            d_cr = parse_date_safe(cdata.split(" - ")[-1].strip())
+            if "fim" in ctipo.lower() or "submiss" in cdesc.lower() or "entrada" in cdesc.lower():
+                if d_cr and d_cr >= today:
+                    future_cuts.append(d_cr.isoformat())
+                prazo_trecho = f"{cdesc}: {cdata}".strip(": ")[:240]
+        if is_fc and future_cuts:
+            proximo_corte = min(future_cuts)
+        elif dl and not prazo_trecho:
+            prazo_trecho = f"Data final de submissão: {dl.strftime('%d/%m/%Y')}"
+
+        anexos = it.get("anexos") if isinstance(it.get("anexos"), list) else []
+        pdf_u = None
+        for ax in anexos:
+            au = str(ax.get("url_anexo") or "").strip()
+            if au.lower().endswith(".pdf"):
+                pdf_u = au
+                if not ax.get("retificacao"):
+                    break
+
+        if val_fin is None and pdf_u:
+            ptxt = extract_text_from_pdf_url(pdf_u, max_pages=10)
+            if ptxt:
+                full_txt = f"{full_txt}\n\n{ptxt[:15000]}"
+                val_fin = parse_money_text(ptxt, pais_origem="Brasil")
+                if dl is None:
+                    dl = extract_submission_deadline_strict(ptxt)
+
+        st_of = "aberto" if st_cham in {"aberta", "fluxo_continuo"} else (
+            "em_julgamento" if "analise" in st_cham else (
+                "encerrado" if st_cham in {"encerrada", "resultados"} else "desconhecido"
+            )
+        )
+        prazo_tipo_val = "continuo" if is_fc else ("prazo" if dl else "indefinido")
+        best_sum = extract_best_summary(raw_desc or full_txt, title=tit, max_chars=700) or raw_desc[:700] or tit
+
+        records.append(make_base_record(
+            id_registro=make_id("fapemig", str(it.get("numero") or it.get("id") or slug), tit),
+            entidade="FAPEMIG",
+            pais_origem="Brasil",
+            titulo=tit[:280],
+            id_chamada=normalize_ws(it.get("numero") or "") or None,
+            descricao_resumida=best_sum[:700],
+            descricao_completa=full_txt[:4000],
+            elegibilidade=elig_txt[:1500] or None,
+            texto_bruto=full_txt[:25000],
+            tipo_oportunidade="Fomento a eventos" if "eventos" in tit.lower() else "Fomento à pesquisa",
+            instituicao_financiadora="Fundação de Amparo à Pesquisa do Estado de Minas Gerais - FAPEMIG",
+            valor_financiado=val_fin,
+            data_publicacao=pub.isoformat() if pub else None,
+            data_abertura=ab.isoformat() if ab else None,
+            data_limite=dl.isoformat() if dl else None,
+            fluxo_continuo=1 if is_fc else 0,
+            prazo_tipo=prazo_tipo_val,
+            proximo_corte=proximo_corte,
+            prazo_trecho=prazo_trecho,
+            status_oportunidade=st_of,
+            status_oficial=st_of,
+            link_origem="https://fapemig.br/oportunidades/chamadas-e-editais",
+            link_detalhe=det_u,
+            link_documento_pdf=pdf_u,
+            idioma="pt",
+            localidade="Minas Gerais",
+            fonte_oficial="fapemig",
+        ))
     return {"records": records, "paginas": 1, "state": "sucesso" if records else "vazio_confirmado"}

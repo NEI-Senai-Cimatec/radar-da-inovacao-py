@@ -269,3 +269,94 @@ def test_cleanup_entity_unification_and_eu_quantum_nsf_banner(tmp_path):
     assert len(rows) == 1
     assert rows[0]["id_registro"] == "sebrae_old_ent"
     assert rows[0]["entidade"] == "Sebrae e SENAI"
+
+
+def test_rich_schedule_ai_fallback_and_suspect_collection(tmp_path, monkeypatch):
+    from datetime import date
+    import json
+    from app.domain.schedule import infer_schedule_metadata
+    from app.services import ai_client
+    from app.db.connection import Database
+    from app.db.schema import init_database
+    from app.db.repository import upsert_opportunities
+    from app.collectors import registry
+
+    # 1. Rich schedule inference (continuo + proximo_corte + prazo_trecho)
+    meta = infer_schedule_metadata({
+        "titulo": "Chamada Fluxo Contínuo",
+        "fluxo_continuo": 1,
+        "texto_bruto": "Submissões em fluxo contínuo. Próxima data limite de corte: 30/06/2027.",
+    }, today=date(2026, 12, 18))
+    assert meta["prazo_tipo"] == "continuo"
+    assert meta["proximo_corte"] == "2027-06-30"
+    assert meta["prazo_trecho"] and "30/06/2027" in meta["prazo_trecho"]
+
+    # 2. Hybrid AI fallback recovers grounded values and rejects hallucinated ones
+    monkeypatch.setattr(ai_client, "ai_available", lambda: True)
+    monkeypatch.setattr(
+        ai_client,
+        "ai_request_with_fallback",
+        lambda prompt, system_prompt="": (json.dumps({
+            "valor_global": 25000000.0,
+            "moeda": "BRL",
+            "data_limite": "2027-03-15",
+            "prazo_tipo": "prazo",
+            "proximo_corte": None,
+            "prazo_trecho": "Inscrições até 15/03/2027.",
+            "resumo_objeto": "Apoio a projetos cooperativos de PD&I em inteligência artificial industrial.",
+        }), "groq"),
+    )
+    enriched = ai_client.extract_missing_fields_with_ai({
+        "titulo": "Chamada IA Industrial",
+        "pais_origem": "Brasil",
+        "descricao_resumida": "Chamada IA Industrial",
+        "texto_bruto": "O programa destina R$ 25 milhões no total para projetos em IA. Inscrições até 15/03/2027.",
+    })
+    assert enriched["valor_financiado"] == 25000000.0
+    assert enriched["data_limite"] == "2027-03-15"
+    assert "inteligência artificial" in enriched["descricao_resumida"]
+    assert "valor_ia" in enriched["campos_inferidos_ia"]
+
+    # Hallucinated figure without grounding in source text is rejected
+    monkeypatch.setattr(
+        ai_client,
+        "ai_request_with_fallback",
+        lambda prompt, system_prompt="": (json.dumps({"valor_global": 99999999.0}), "groq"),
+    )
+    rejected = ai_client.extract_missing_fields_with_ai({
+        "titulo": "Sem valor no edital",
+        "descricao_resumida": "Descrição suficientemente longa para não precisar de novo resumo detalhado.",
+        "texto_bruto": "Chamada pública de seleção sem orçamento definido previamente para os participantes.",
+    })
+    assert rejected.get("valor_financiado") is None
+
+    # 3. Suspicious drop to 0 when source had active rows previously
+    db = init_database(Database(db_path=str(tmp_path / "suspect.sqlite"), database_url=""))
+    upsert_opportunities(db, [{
+        "id_registro": "fapeg_old",
+        "entidade": "FAPEG",
+        "fonte_oficial": "fapeg",
+        "titulo": "Edital FAPEG 01/2026",
+        "status_oportunidade": "aberto",
+        "data_limite": "2027-05-01",
+    }])
+    db.execute(
+        "INSERT OR IGNORE INTO fontes_financiamento (id_fonte, nome_fonte, sigla, pais) VALUES (?, ?, ?, ?)",
+        ["fapeg", "FAPEG", "FAPEG", "Brasil"],
+    )
+    monkeypatch.setattr(
+        registry,
+        "collect_source",
+        lambda src, max_pages=5, max_records=20, use_ai=False: {
+            "source_id": src["id_fonte"],
+            "records": [],
+            "paginas": 1,
+            "latency": 0.1,
+            "diagnostics": {"state": "vazio_confirmado"},
+        },
+    )
+    res_col = registry.collect_all_sources(db, source_ids=["fapeg"])
+    assert len(res_col["suspect_sources"]) == 1
+    logs = db.query("SELECT status_execucao, mensagem FROM logs_coleta WHERE fonte = 'fapeg' ORDER BY id DESC LIMIT 1")
+    assert logs and logs[0]["status_execucao"] == "suspeito"
+    assert "havia 1 ativos anteriormente" in logs[0]["mensagem"]

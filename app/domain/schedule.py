@@ -338,6 +338,7 @@ def resolve_schedule(docs: list[dict[str, Any]], now: datetime | None = None) ->
         "retificacao_aplicada": retif,
         "multiplas_rodadas": multiplas,
         "fonte_prazo": chosen_fim.doc if chosen_fim else None,
+        "prazo_trecho": chosen_fim.trecho if chosen_fim else None,
     }
 
 
@@ -345,3 +346,59 @@ def extract_submission_deadline_strict(text: str | None) -> date | None:
     evs = extract_labeled_events(text)
     fims = [e.data for e in evs if e.etapa == "submissao_fim"]
     return max(fims) if fims else None
+
+
+_RE_CONT_SENTENCE = re.compile(
+    r"([^.\n]{0,140}\b(?:fluxo\s+cont[ií]nuo|submiss[aã]o\s+cont[ií]nua|inscri[cç][oõ]es\s+cont[ií]nuas|"
+    r"rolling\s+basis|accepted\s+at\s+any\s+time|continuous\s+submission|sem\s+prazo\s+limite)[^.\n]{0,140})",
+    re.IGNORECASE,
+)
+
+
+def infer_schedule_metadata(row: dict[str, Any], today: date | None = None) -> dict[str, Any]:
+    """Deriva prazo_tipo (prazo/continuo/indefinido), proximo_corte e prazo_trecho a partir de texto e datas."""
+    nw_date = today or datetime.now(ZoneInfo(STATUS_TZ_NAME)).date()
+    dl = parse_br_date_token(row.get("data_limite"))
+    if dl is None and isinstance(row.get("data_limite"), str):
+        m_iso = _RE_ISO_TOKEN.match(str(row.get("data_limite") or "").strip()[:10])
+        if m_iso:
+            dl = mk_date(m_iso.group(3), m_iso.group(2), m_iso.group(1))
+    fc = bool(int(row["fluxo_continuo"])) if str(row.get("fluxo_continuo") or "").strip().isdigit() else bool(row.get("fluxo_continuo"))
+    txt = " ".join(str(row.get(k) or "") for k in ("texto_bruto", "descricao_completa", "descricao_resumida", "observacoes"))
+
+    cur_tipo = str(row.get("prazo_tipo") or "").strip().lower()
+    if cur_tipo not in {"prazo", "continuo", "indefinido"}:
+        if fc:
+            cur_tipo = "continuo"
+        elif dl is not None:
+            cur_tipo = "prazo"
+        else:
+            cur_tipo = "indefinido"
+
+    trecho = str(row.get("prazo_trecho") or "").strip() or None
+    prox = str(row.get("proximo_corte") or "").strip() or None
+
+    if txt.strip() and (not trecho or (fc and not prox)):
+        evs = extract_labeled_events(txt[:25000])
+        fims = sorted((e for e in evs if e.etapa == "submissao_fim"), key=lambda e: e.data)
+        if not trecho and fims:
+            match_ev = next((e for e in reversed(fims) if dl and e.data == dl), fims[-1])
+            trecho = re.sub(r"\s+", " ", match_ev.trecho).strip()[:240]
+        if fc and not prox:
+            fut = [e.data for e in fims if e.data >= nw_date]
+            if fut:
+                prox = fut[0].isoformat()
+                if not trecho:
+                    fut_ev = next((e for e in fims if e.data == fut[0]), None)
+                    if fut_ev:
+                        trecho = re.sub(r"\s+", " ", fut_ev.trecho).strip()[:240]
+        if not trecho and fc:
+            mc = _RE_CONT_SENTENCE.search(txt[:15000])
+            if mc:
+                trecho = re.sub(r"\s+", " ", mc.group(1)).strip()[:240]
+
+    return {
+        "prazo_tipo": cur_tipo,
+        "proximo_corte": prox,
+        "prazo_trecho": trecho,
+    }

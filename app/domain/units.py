@@ -1,6 +1,7 @@
 """Metadados visuais v12, classificação otimizada de unidades e gerador de SVG/HTML."""
 from __future__ import annotations
 
+import json
 import math
 import re
 from functools import lru_cache
@@ -631,7 +632,29 @@ def build_detail_drawer_html(row: dict[str, Any] | None, is_tracked: bool = Fals
 
     id_reg = html_escape(str(row.get("id_registro") or ""))
     star_btn = f'<button type="button" class="b {"on" if is_tracked else ""}" data-toggle-star="{id_reg}">{"★ Acompanhando" if is_tracked else "☆ Acompanhar"}</button>'
-    prazo_txt = "Não informado" if parse_date_safe(row.get("data_limite")) is None else format_date_ddmmyyyy(row.get("data_limite"))
+    prazo_dl = parse_date_safe(row.get("data_limite"))
+    prazo_tipo = str(row.get("prazo_tipo") or "").strip().lower()
+    is_fc = prazo_tipo == "continuo" or bool(row.get("fluxo_continuo"))
+    prox_corte_fmt = format_date_ddmmyyyy(row.get("proximo_corte")) if row.get("proximo_corte") else ""
+    if prazo_dl is not None:
+        prazo_txt = format_date_ddmmyyyy(row.get("data_limite"))
+    elif is_fc:
+        prazo_txt = f"Fluxo contínuo (próx. corte: {prox_corte_fmt})" if prox_corte_fmt and prox_corte_fmt != "Não informado" else "Fluxo contínuo"
+    else:
+        prazo_txt = "Não informado"
+    prazo_trecho = str(row.get("prazo_trecho") or "").strip()
+    prazo_sub = f'<div class="small text-muted" style="margin-top:2px">Trecho: “{html_escape(prazo_trecho[:180])}”</div>' if prazo_trecho else ""
+
+    ai_flags_raw = row.get("campos_inferidos_ia")
+    ai_note = ""
+    if ai_flags_raw:
+        try:
+            ai_d = json.loads(ai_flags_raw) if isinstance(ai_flags_raw, str) else (ai_flags_raw if isinstance(ai_flags_raw, dict) else {})
+            if any(ai_d.get(k) for k in ("valor_ia", "resumo_ia", "prazo_ia")):
+                ai_note = '<div class="small text-muted" style="margin-top:6px"><i class="fa-solid fa-wand-magic-sparkles"></i> Campos complementares extraídos com apoio de IA a partir do documento oficial.</div>'
+        except Exception:
+            pass
+
     tipo_txt = str(row.get("tipo_oportunidade") or "").strip() or "Não informado"
     val_disp = str(row.get("valor_display") or "Não informado")
     val_orig = str(row.get("valor_original_display") or "").strip()
@@ -645,10 +668,10 @@ def build_detail_drawer_html(row: dict[str, Any] | None, is_tracked: bool = Fals
         f'<div><div class="k">Instituição financiadora</div><div class="v">{html_escape(str(row.get("entidade_std") or ""))}</div></div>'
         f'<div><div class="k">Tipo de oportunidade</div><div class="v">{html_escape(tipo_txt)}</div></div>'
         f'<div><div class="k">Abrangência</div><div class="v">{html_escape(str(row.get("abrangencia_display") or ""))}</div></div>'
-        f'<div><div class="k">Prazo de inscrição</div><div class="v">{html_escape(prazo_txt)}</div></div>'
+        f'<div><div class="k">Prazo de inscrição</div><div class="v">{html_escape(prazo_txt)}{prazo_sub}</div></div>'
         f'<div><div class="k">Valor</div><div class="v {"na" if val_disp == "Não informado" else ""}">{html_escape(val_disp)}{val_sub}</div></div>'
         f'<div><div class="k">Categoria de pesquisa</div><div class="v">{html_escape(str(row.get("categoria_pesquisa") or ""))}</div></div>'
         f'<div style="grid-column:1/3"><div class="k">Campi aderentes à chamada</div>{campi_html}</div>'
-        f'{cond_html}</div>{obj_html}'
+        f'{cond_html}</div>{obj_html}{ai_note}'
         f'<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">{star_btn}{open_btn}</div>'
     )

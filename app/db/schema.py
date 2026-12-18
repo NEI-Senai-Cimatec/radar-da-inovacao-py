@@ -52,7 +52,7 @@ SOURCE_CATALOG: list[dict[str, str]] = [
     {"id_fonte": "pncp_gov", "nome_fonte": "Governo Federal - PNCP & Ministérios (MCTI, MDIC, MPOR, Defesa, Marinha)", "sigla": "PNCP Gov", "pais": "Brasil", "categoria": "portal público federal", "tipo_financiador": "governo federal", "url_principal": "https://pncp.gov.br/", "url_oportunidades": "https://pncp.gov.br/api/search/?q=inovacao&tipos_documento=edital", "metodo_coleta": "api_json", "idioma": "pt", "periodicidade_atualizacao": "diária", "observacoes": "API REST pública PNCP."},
     {"id_fonte": "fapesp", "nome_fonte": "Fundação de Amparo à Pesquisa do Estado de São Paulo", "sigla": "FAPESP", "pais": "Brasil", "categoria": "fundação estadual de amparo", "tipo_financiador": "fundação pública estadual", "url_principal": "https://fapesp.br/", "url_oportunidades": "https://fapesp.br/chamadas", "metodo_coleta": "html", "idioma": "pt", "periodicidade_atualizacao": "diária", "observacoes": "Chamadas FAPESP e PIPE."},
     {"id_fonte": "faperj", "nome_fonte": "Fundação Carlos Chagas Filho de Amparo à Pesquisa do Estado do RJ", "sigla": "FAPERJ", "pais": "Brasil", "categoria": "fundação estadual de amparo", "tipo_financiador": "fundação pública estadual", "url_principal": "https://www.faperj.br/", "url_oportunidades": "https://www.faperj.br/?id=28.5.7", "metodo_coleta": "html", "idioma": "pt", "periodicidade_atualizacao": "diária", "observacoes": "Editais FAPERJ."},
-    {"id_fonte": "fapemig", "nome_fonte": "Fundação de Amparo à Pesquisa do Estado de Minas Gerais", "sigla": "FAPEMIG", "pais": "Brasil", "categoria": "fundação estadual de amparo", "tipo_financiador": "fundação pública estadual", "url_principal": "https://fapemig.br/", "url_oportunidades": "https://fapemig.br/pt/chamadas/", "metodo_coleta": "html", "idioma": "pt", "periodicidade_atualizacao": "semanal", "observacoes": "Chamadas públicas FAPEMIG."},
+    {"id_fonte": "fapemig", "nome_fonte": "Fundação de Amparo à Pesquisa do Estado de Minas Gerais", "sigla": "FAPEMIG", "pais": "Brasil", "categoria": "fundação estadual de amparo", "tipo_financiador": "fundação pública estadual", "url_principal": "https://fapemig.br/", "url_oportunidades": "https://fapemig.br/oportunidades/chamadas-e-editais", "metodo_coleta": "api_json", "idioma": "pt", "periodicidade_atualizacao": "diária", "observacoes": "API pública WP REST Chamadas e Editais FAPEMIG."},
     {"id_fonte": "fapesc", "nome_fonte": "Fundação de Amparo à Pesquisa e Inovação do Estado de Santa Catarina", "sigla": "FAPESC", "pais": "Brasil", "categoria": "fundação estadual de amparo", "tipo_financiador": "fundação pública estadual", "url_principal": "https://fapesc.sc.gov.br/", "url_oportunidades": "https://fapesc.sc.gov.br/editais/", "metodo_coleta": "html", "idioma": "pt", "periodicidade_atualizacao": "semanal", "observacoes": "Editais FAPESC."},
     {"id_fonte": "uk_pact", "nome_fonte": "UK PACT - Partnering for Accelerated Climate Transitions (UKPACKET)", "sigla": "UK PACT", "pais": "Reino Unido", "categoria": "cooperação internacional climática", "tipo_financiador": "governo estrangeiro", "url_principal": "https://www.ukpact.co.uk/", "url_oportunidades": "https://www.ukpact.co.uk/apply-now", "metodo_coleta": "html", "idioma": "en", "periodicidade_atualizacao": "semanal", "observacoes": "Chamadas e fundos UK PACT / UKPACKET (transição energética, clima e descarbonização, incluindo Brazil-UK PACT)."},
     {"id_fonte": "ics", "nome_fonte": "Instituto Clima e Sociedade (iCS)", "sigla": "iCS", "pais": "Brasil", "categoria": "instituto filantrópico climático", "tipo_financiador": "instituto privado", "url_principal": "https://climaesociedade.org/", "url_oportunidades": "https://climaesociedade.org/editais/", "metodo_coleta": "html", "idioma": "pt", "periodicidade_atualizacao": "semanal", "observacoes": "Editais e chamadas do Instituto Clima e Sociedade (transição energética, economia sustentável, IA e clima)."},
@@ -143,7 +143,10 @@ CREATE TABLE IF NOT EXISTS oportunidades (
   proveniencia_json TEXT,
   campus_justificativa TEXT,
   valor_teto_projeto REAL,
-  data_vigencia_fim TEXT
+  data_vigencia_fim TEXT,
+  prazo_tipo TEXT,
+  proximo_corte TEXT,
+  prazo_trecho TEXT
 );
 CREATE TABLE IF NOT EXISTS id_aliases (
   id_antigo TEXT PRIMARY KEY,
@@ -282,6 +285,9 @@ _BR_EXTRA_COLS = {
     "campus_justificativa": "TEXT",
     "valor_teto_projeto": "DOUBLE PRECISION",
     "data_vigencia_fim": "TEXT",
+    "prazo_tipo": "TEXT",
+    "proximo_corte": "TEXT",
+    "prazo_trecho": "TEXT",
 }
 
 _ENRICHMENT_EXTRA_COLS = [
@@ -505,6 +511,8 @@ def init_database(db: Any) -> Any:
                     "prazo_submissao TEXT, local_evento TEXT, url TEXT, descricao TEXT, "
                     "criado_por TEXT, atualizado_em TEXT)"
                 )
+            ensure_missing_columns(db)
+        else:
             ensure_missing_columns(db)
         src_cnt = db.query("SELECT COUNT(*) AS n FROM fontes_financiamento")
         has_sources = bool(src_cnt and src_cnt[0]["n"] >= len(SOURCE_CATALOG))
