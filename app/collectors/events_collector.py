@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any
 
 from bs4 import BeautifulSoup
@@ -46,10 +47,11 @@ def _extract_date_period(text: str) -> str | None:
 
 def _extract_modality(text: str) -> str:
     low = (text or "").lower()
-    has_virt = bool(re.search(r"\b(virtual|online|remoto|transmiss[aã]o\s+online|webinar)\b", low))
-    has_pres = bool(re.search(r"\bpresencial\b", low))
-    if has_virt and has_pres:
-        return "Híbrido (Virtual e Presencial)"
+    has_virt = bool(re.search(r"\b(virtual|online|remoto|evento\s+remoto|webinar)\b", low))
+    has_stream = bool(re.search(r"transmiss[aã]o\s+(?:online|ao\s+vivo)|ao\s+vivo", low))
+    has_pres = bool(re.search(r"\bpresencial\b|foz do igua[çc]u|vit[oó]ria/es|bras[ií]lia-?df|uerj|ananindeua", low))
+    if has_pres and (has_virt or has_stream):
+        return "Presencial (com transmissão)" if has_stream and not has_virt else "Híbrido (Virtual e Presencial)"
     if has_virt:
         return "Online / Remoto"
     if has_pres:
@@ -61,15 +63,22 @@ def _extract_participants(text: str, default_pub: str) -> str:
     if text:
         m = re.search(
             r"(?:p[uú]blico[-\s]?alvo|destinado\s+a|promover\s+o\s+encontro\s+de|estimular\s+o\s+interc[aâ]mbio\s+entre|"
-            r"re[uú]ne|voltado\s+(?:a|para)|participantes?)\s*[:\-]?\s*([^.\n]{15,180})",
+            r"voltado\s+(?:a|para))\s*[:\-]?\s*([^.\n]{18,180})",
             text,
             re.IGNORECASE,
         )
         if m:
-            cand = normalize_ws(m.group(1)).strip(" .,:;-")
-            if len(cand) >= 15:
+            cand = normalize_ws(m.group(1)).strip(" .,:;-()")
+            if len(cand) >= 18 and not re.search(r"\b(?:chegar|viajar|dia\s+\d+|hor[aá]rio|local)\b", cand, re.IGNORECASE):
                 return cand[0].upper() + cand[1:]
     return default_pub
+
+
+def _clean_event_desc(raw: str | None, fallback: str = "") -> str:
+    s = normalize_ws(raw or fallback or "")
+    if s and s[0].islower():
+        s = s[0].upper() + s[1:]
+    return s[:450]
 
 
 def _collect_anpec() -> list[dict[str, Any]]:
@@ -100,7 +109,10 @@ def _collect_anpec() -> list[dict[str, Any]]:
         "prazo_submissao": dl.strftime("%d/%m/%Y") if dl else None,
         "local_evento": loc_m.group(0) if loc_m else "Brasil",
         "url": url,
-        "descricao": extract_best_summary(txt, html_text=html, title=tit, max_chars=450),
+        "descricao": _clean_event_desc(
+            next((p for p in re.split(r"\n+", txt) if "promovido anualmente pela anpec" in p.lower()), "")
+            or extract_best_summary(txt, html_text=html, title=tit, max_chars=450)
+        ),
         "fonte_url": url,
     }]
 
@@ -181,7 +193,10 @@ def _collect_sbap_ebap() -> list[dict[str, Any]]:
             "prazo_submissao": dl.strftime("%d/%m/%Y") if dl else ("Edição encerrada" if "encerr" in txt.lower() else None),
             "local_evento": loc,
             "url": u,
-            "descricao": extract_best_summary(txt, html_text=html, title=fallback_tit, max_chars=450),
+            "descricao": _clean_event_desc(
+                next((p for p in re.split(r"\n+", txt) if len(p) >= 90 and "encontro brasileiro de administra" in p.lower()), "")
+                or extract_best_summary(txt, html_text=html, title=fallback_tit, max_chars=450)
+            ),
             "fonte_url": u,
         })
     return items
@@ -229,7 +244,7 @@ def _collect_enap() -> list[dict[str, Any]]:
             "prazo_submissao": dl.strftime("%d/%m/%Y") if dl else "Inscrições via Vitrine ENAP",
             "local_evento": "Online / ENAP (Brasília/DF)" if "remoto" in txt.lower() or "online" in txt.lower() else "ENAP - Brasília/DF",
             "url": u,
-            "descricao": extract_best_summary(txt, html_text=det["html"], title=tit, max_chars=450),
+            "descricao": _clean_event_desc(extract_best_summary(txt, html_text=det["html"], title=tit, max_chars=450)),
             "fonte_url": u,
         })
         if len(items) >= 4:
@@ -290,6 +305,8 @@ def _collect_ecoeco() -> list[dict[str, Any]]:
         tit = normalize_ws(a.get_text(" ", strip=True))
         if not href or not tit or href in seen_u or "#respond" in href:
             continue
+        if re.search(r"anais|encontros_ecoeco|boletim|estatuto|diretoria", f"{tit} {href}", re.IGNORECASE):
+            continue
         if re.search(r"encontro|escola|sess[õo]es\s+tem[aá]ticas|chamada|congresso", f"{tit} {href}", re.IGNORECASE):
             seen_u.add(href)
             event_cands.append({"href": href, "title": tit})
@@ -312,7 +329,7 @@ def _collect_ecoeco() -> list[dict[str, Any]]:
             "prazo_submissao": dl.strftime("%d/%m/%Y") if dl else None,
             "local_evento": (_LOCATION_BR_RE.search(txt).group(0) if _LOCATION_BR_RE.search(txt) else "Brasil"),
             "url": c["href"],
-            "descricao": extract_best_summary(txt, html_text=det.get("html") or html, title=c["title"], max_chars=450),
+            "descricao": _clean_event_desc(extract_best_summary(txt, html_text=det.get("html") or html, title=c["title"], max_chars=450)),
             "fonte_url": c["href"],
         })
     return items
@@ -329,14 +346,18 @@ EVENT_COLLECTORS = (
 
 
 def collect_all_eventos(db: Any) -> dict[str, Any]:
-    """Executa todos os rastreadores de eventos acadêmicos e persiste em eventos_universidade."""
+    """Executa todos os rastreadores de eventos acadêmicos em paralelo e persiste em eventos_universidade."""
     collected: list[dict[str, Any]] = []
     errors: list[dict[str, str]] = []
-    for name, fn in EVENT_COLLECTORS:
-        try:
-            rows = fn()
-            collected.extend(rows)
-        except Exception as exc:
-            errors.append({"fonte": name, "erro": str(exc)})
+    with ThreadPoolExecutor(max_workers=min(6, len(EVENT_COLLECTORS))) as pool:
+        fut_map = {pool.submit(fn): name for name, fn in EVENT_COLLECTORS}
+        for fut in as_completed(fut_map):
+            name = fut_map[fut]
+            try:
+                rows = fut.result(timeout=45)
+                if rows:
+                    collected.extend(rows)
+            except Exception as exc:
+                errors.append({"fonte": name, "erro": str(exc)})
     saved = upsert_tracked_eventos(db, collected)["saved"] if collected else 0
     return {"total_found": len(collected), "saved": saved, "errors": errors}

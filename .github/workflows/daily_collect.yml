@@ -47,8 +47,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
-          playwright install chromium
-          playwright install-deps chromium
+          playwright install --with-deps chromium
 
       - name: Validar Secrets obrigatórios
         env:
@@ -79,6 +78,7 @@ jobs:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
           EU_API_PROXY_URL: ${{ secrets.EU_API_PROXY_URL }}
+          PYTHONUNBUFFERED: "1"
           SCRAPE_WORKERS: "4"
           AUTO_SCHEDULER_ENABLED: "false"
         run: |
