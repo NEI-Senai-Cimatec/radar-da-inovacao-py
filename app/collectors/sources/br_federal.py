@@ -239,7 +239,10 @@ def collect_aeb(source_row: dict[str, Any], max_pages: int = 3, max_records: int
 
 def collect_fab_dcta(source_row: dict[str, Any], max_pages: int = 3, max_records: int = 15) -> dict[str, Any]:
     url = source_row.get("url_oportunidades") or "https://ieav.dcta.mil.br/index.php/editais"
-    res = safe_request_page(url, use_browser_fallback=True)
+    res = safe_request_page(url, timeout=25.0, use_browser_fallback=True)
+    if not res.get("ok"):
+        time.sleep(2.0)
+        res = safe_request_page(url, timeout=30.0, use_browser_fallback=True)
     if not res.get("ok"):
         return {"records": [], "paginas": 0, "state": "erro_rede"}
 

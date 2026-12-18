@@ -9,6 +9,7 @@ import httpx
 from bs4 import BeautifulSoup
 
 from app.collectors.transport import (
+    extract_best_summary,
     extract_candidate_links,
     extract_meta_title,
     extract_pdf_links,
@@ -112,12 +113,12 @@ def collect_fapesb(source_row: dict[str, Any], max_pages: int = 3, max_records: 
             entidade="FAPESB",
             pais_origem="Brasil",
             titulo=it["titulo"],
-            descricao_resumida=it["resumo"][:700] or txt[:700],
+            descricao_resumida=(extract_best_summary(txt, html_text=(det["html"] if det.get("ok") else ""), title=it["titulo"], max_chars=700) or it["resumo"][:700] or txt[:700]),
             descricao_completa=txt[:4000],
             tipo_oportunidade="Fomento à pesquisa",
             palavras_chave="edital",
             instituicao_financiadora="Fundação de Amparo à Pesquisa do Estado da Bahia",
-            valor_financiado=parse_money_text(txt),
+            valor_financiado=parse_money_text(txt, pais_origem="Brasil"),
             data_limite=dl.isoformat() if dl else None,
             status_oportunidade="encerrado" if st_of == "encerrado" else ("aberto" if (dl and dl >= status_today()) else "desconhecido"),
             status_oficial=st_of,
@@ -168,20 +169,26 @@ def collect_secti_bahia(source_row: dict[str, Any], max_pages: int = 3, max_reco
         txt = extract_structured_page_text(det["html"])
         pdfs = extract_pdf_links(det["html"], det.get("final_url") or lk["href"])
         dl = extract_submission_deadline_strict(txt)
-        if dl is None and pdfs:
-            ptxt = extract_text_from_pdf_url(pdfs[0], max_pages=10)
+        val_fin = parse_money_text(txt, pais_origem="Brasil")
+        for p_u in pdfs[:3]:
+            if dl is not None and val_fin is not None and len(txt) >= 1200:
+                break
+            ptxt = extract_text_from_pdf_url(p_u, max_pages=10)
             if ptxt:
-                dl = extract_submission_deadline_strict(ptxt)
+                if dl is None:
+                    dl = extract_submission_deadline_strict(ptxt)
+                if val_fin is None:
+                    val_fin = parse_money_text(ptxt, pais_origem="Brasil")
                 txt = f"{txt}\n\n{ptxt[:15000]}"
         records.append(make_base_record(
             id_registro=make_id("secti_bahia", det.get("final_url") or lk["href"], ttl),
             entidade="SECTI-BA",
             pais_origem="Brasil",
             titulo=ttl,
-            descricao_resumida=txt[:700] or ttl,
+            descricao_resumida=extract_best_summary(txt, html_text=det["html"], title=ttl, max_chars=700) or txt[:700] or ttl,
             descricao_completa=txt[:4000],
             instituicao_financiadora="Secretaria de Ciência, Tecnologia e Inovação do Estado da Bahia",
-            valor_financiado=parse_money_text(txt),
+            valor_financiado=val_fin,
             data_limite=dl.isoformat() if dl else None,
             status_oportunidade="aberto" if (dl and dl >= status_today()) else "desconhecido",
             link_origem="https://www.ba.gov.br/secti/",

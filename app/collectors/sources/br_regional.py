@@ -24,7 +24,7 @@ from app.collectors.transport import (
 )
 from app.domain.schedule import extract_labeled_events, extract_submission_deadline_strict, resolve_schedule
 from app.domain.status import parse_date_safe, status_today
-from app.domain.text_search import normalize_ws
+from app.domain.text_search import normalize_text, normalize_ws
 from app.domain.validation import extract_call_id
 
 
@@ -186,7 +186,7 @@ def collect_ics(source_row: dict[str, Any], max_pages: int = 3, max_records: int
 
 
 def collect_funcap(source_row: dict[str, Any], max_pages: int = 3, max_records: int = 20) -> dict[str, Any]:
-    url = "https://montenegro.funcap.ce.gov.br/sugba/editais-site-wordpress"
+    url = "https://montenegro.funcap.ce.gov.br/sugba/editais-site-wordpress/"
     res = safe_request_page(url, use_browser_fallback=True)
     if not res.get("ok"):
         return {"records": [], "paginas": 0, "state": "erro_rede"}
@@ -201,9 +201,11 @@ def collect_funcap(source_row: dict[str, Any], max_pages: int = 3, max_records: 
     for blk in blocks or [soup]:
         for tr_tit in blk.select("tr.linha-titulo-edital"):
             tit = normalize_ws(tr_tit.get_text(" ", strip=True))
+            tit = re.sub(r"^\s*[-–]\s*|\s*Acesso\s+[àa]s\s+consultas.*$", "", tit, flags=re.IGNORECASE).strip()
             if not tit:
                 continue
             docs = []
+            pdf_texts: list[str] = []
             main_pdf = None
             sib = tr_tit.find_next_sibling("tr")
             ord_idx = 0
@@ -211,13 +213,14 @@ def collect_funcap(source_row: dict[str, Any], max_pages: int = 3, max_records: 
                 for a in sib.select("a[href]"):
                     pu = resolve_url(url, a.get("href"))
                     atxt = normalize_ws(a.get_text(" ", strip=True))
-                    if pu and pu.lower().endswith(".pdf") and not re.search(r"resultado|lista|homolog|recurso", atxt, re.IGNORECASE):
-                        if main_pdf is None and re.search(r"edital|chamada", atxt, re.IGNORECASE):
+                    if pu and pu.lower().endswith(".pdf") and not re.search(r"resultado|lista|homolog|recurso|classifica", atxt, re.IGNORECASE):
+                        if main_pdf is None and re.search(r"edital|chamada", f"{atxt} {pu}", re.IGNORECASE):
                             main_pdf = pu
                         if len(docs) < 3:
                             ord_idx += 1
-                            ptxt = extract_text_from_pdf_url(pu, max_pages=10)
+                            ptxt = extract_text_from_pdf_url(pu, max_pages=15)
                             if ptxt:
+                                pdf_texts.append(ptxt[:18000])
                                 docs.append({
                                     "events": extract_labeled_events(ptxt),
                                     "retificado": bool(re.search(r"adendo|errata|retifica|prorroga", atxt, re.IGNORECASE)),
@@ -227,19 +230,30 @@ def collect_funcap(source_row: dict[str, Any], max_pages: int = 3, max_records: 
                 sib = sib.find_next_sibling("tr")
 
             sched = resolve_schedule(docs)
+            full_txt = "\n\n".join(pdf_texts) or tit
             dl_s = str(sched.get("data_limite") or "")[:10] or None
+            if dl_s is None and pdf_texts:
+                dl_fb = extract_submission_deadline_strict(full_txt)
+                dl_s = dl_fb.isoformat() if dl_fb else None
+            val_fin = parse_money_text(full_txt, pais_origem="Brasil")
+            best_sum = extract_best_summary(full_txt, title=tit, max_chars=700) or tit
+            today_iso = status_today().isoformat()
+            st_op = "encerrado" if (dl_s and dl_s < today_iso) else ("aberto" if dl_s else "desconhecido")
             records.append(make_base_record(
                 id_registro=make_id("funcap", extract_call_id(tit) or main_pdf or tit, tit),
                 entidade="FUNCAP",
                 pais_origem="Brasil",
                 titulo=tit,
                 id_chamada=extract_call_id(tit),
-                descricao_resumida=tit,
+                descricao_resumida=best_sum[:700],
+                descricao_completa=full_txt[:4000],
+                texto_bruto=full_txt[:30000] if pdf_texts else None,
                 instituicao_financiadora="FUNCAP",
+                valor_financiado=val_fin,
                 data_publicacao=sched["data_publicacao"].isoformat() if sched.get("data_publicacao") else None,
                 data_abertura=sched["data_abertura"].isoformat() if sched.get("data_abertura") else None,
                 data_limite=dl_s,
-                status_oportunidade="aberto" if (dl_s and dl_s >= status_today().isoformat()) else "desconhecido",
+                status_oportunidade=st_op,
                 link_origem=url,
                 link_detalhe=main_pdf or url,
                 link_documento_pdf=main_pdf,
@@ -258,19 +272,34 @@ def collect_codevasf(source_row: dict[str, Any], max_pages: int = 3, max_records
     url = source_row.get("url_oportunidades") or "https://www.codevasf.gov.br/acesso-a-informacao/licitacoes-e-editais"
     res = safe_request_page(url, use_browser_fallback=True)
     records: list[dict[str, Any]] = []
+    seen: set[str] = set()
     if res.get("ok"):
         for lk in extract_candidate_links(res["html"], url):
-            if re.search(r"edital|chamada|irrigacao|recursos hidricos|inovacao|agro", lk["text"], re.IGNORECASE):
+            if re.search(r"edital|chamada|irrigacao|recursos hidricos|inovacao|agro", lk["text"], re.IGNORECASE) and len(lk["text"]) >= 12:
+                href = lk["href"]
+                if href in seen:
+                    continue
+                seen.add(href)
+                bun = extract_detail_bundle(href, fallback_title=lk["text"], use_browser_fallback=True, pais_origem="Brasil", follow_subpages=False)
+                full_txt = (bun.get("text") if bun.get("ok") else "") or lk["text"]
+                desc = (bun.get("summary") if bun.get("ok") else "") or extract_best_summary(full_txt, title=lk["text"], max_chars=700) or lk["text"]
+                dl = parse_date_safe(bun["deadline"]) if bun.get("deadline") else extract_submission_deadline_strict(full_txt)
+                val_fin = bun.get("valor_financiado") or parse_money_text(full_txt, pais_origem="Brasil")
                 records.append(make_base_record(
-                    id_registro=make_id("codevasf", lk["href"], lk["text"]),
+                    id_registro=make_id("codevasf", href, lk["text"]),
                     entidade="Codevasf",
                     pais_origem="Brasil",
                     titulo=lk["text"],
-                    descricao_resumida=lk["text"],
+                    descricao_resumida=desc[:700],
+                    descricao_completa=full_txt[:4000],
                     instituicao_financiadora="CODEVASF",
                     campus="Sertão",
+                    valor_financiado=val_fin,
+                    data_limite=dl.isoformat() if dl else None,
+                    status_oportunidade="aberto" if (dl and dl >= status_today()) else "desconhecido",
                     link_origem=url,
-                    link_detalhe=lk["href"],
+                    link_detalhe=href,
+                    link_documento_pdf=(bun.get("pdfs") or [None])[0],
                     idioma="pt",
                     localidade="Nordeste",
                     fonte_oficial="codevasf",
@@ -281,28 +310,27 @@ def collect_codevasf(source_row: dict[str, Any], max_pages: int = 3, max_records
 
 
 def collect_sudene(source_row: dict[str, Any], max_pages: int = 3, max_records: int = 10) -> dict[str, Any]:
-    url = source_row.get("url_oportunidades") or "https://www.gov.br/sudene/pt-br"
+    url = "https://www.gov.br/sudene/pt-br/assuntos/prdne"
     records: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
 
-    # 1) Consulta direta à API PNCP filtrando editais/contratações com menção à SUDENE ou PRDNE
-    api_url = (
-        "https://pncp.gov.br/api/consulta/v1/contratacoes/publicas"
-        f"?q=SUDENE&pagina=1&tam_pagina={min(max_records, 25)}"
-    )
+    # 1) Consulta à API PNCP Search (editais com menção à SUDENE/PRDNE)
     try:
         with httpx.Client(timeout=20.0) as client:
-            r = client.get(api_url, headers=build_scrape_headers(accept="application/json"))
+            r = client.get(
+                f"https://pncp.gov.br/api/search/?q=SUDENE&tipos_documento=edital&ordenacao=-data&pagina=1&tam_pagina={min(max_records, 20)}",
+                headers=build_scrape_headers(accept="application/json"),
+            )
         if r.status_code == 200 and r.content:
-            for it in (r.json().get("data") or []):
-                obj = normalize_ws(it.get("objeto") or it.get("objetoCompra") or "")
-                org = normalize_ws((it.get("orgaoEntidade") or {}).get("razaoSocial") or "")
-                if not obj or not re.search(r"sudene|prdne|fdne|semi[aá]rido|inova[cç][aã]o|pesquisa|tecnol", f"{obj} {org}", re.IGNORECASE):
+            for it in (r.json().get("items") or []):
+                obj = normalize_ws(it.get("description") or it.get("title") or "")
+                org = normalize_ws(it.get("orgao_nome") or "")
+                if not obj or not re.search(r"sudene|prdne|fdne|semi[aá]rido|inova[cç][aã]o|pesquisa", f"{obj} {org}", re.IGNORECASE):
                     continue
-                det_u = it.get("linkSistemaOrigem") or f"https://pncp.gov.br/app/editais/{it.get('numeroControlePNCP') or ''}".rstrip("/")
-                dl = parse_date_safe(str(it.get("dataEncerramentoProposta") or "").split("T")[0])
-                val_fin = it.get("valorTotalEstimado")
-                rid = make_id("sudene", it.get("numeroControlePNCP") or obj, det_u)
+                det_u = resolve_url("https://pncp.gov.br", it.get("item_url") or "") or "https://pncp.gov.br"
+                dl = parse_date_safe(str(it.get("data_fim_vigencia") or it.get("data_publicacao_pncp") or "").split("T")[0])
+                val_fin = it.get("valor_global")
+                rid = make_id("sudene", it.get("numero_controle_pncp") or obj, det_u)
                 if rid in seen_ids:
                     continue
                 seen_ids.add(rid)
@@ -310,12 +338,12 @@ def collect_sudene(source_row: dict[str, Any], max_pages: int = 3, max_records: 
                     id_registro=rid,
                     entidade="SUDENE",
                     pais_origem="Brasil",
-                    titulo=obj[:280],
+                    titulo=(it.get("title") or obj)[:280],
                     descricao_resumida=obj[:700],
                     tipo_oportunidade="Fomento à pesquisa" if re.search(r"fomento|prdne|pesquisa|inova", obj, re.IGNORECASE) else "Licitação",
                     instituicao_financiadora=org or "SUDENE",
                     campus="Sertão",
-                    valor_financiado=val_fin if isinstance(val_fin, (int, float)) and val_fin > 0 else None,
+                    valor_financiado=float(val_fin) if isinstance(val_fin, (int, float)) and val_fin > 0 else None,
                     data_limite=dl.isoformat() if dl else None,
                     status_oportunidade="aberto" if (dl and dl >= status_today()) else "desconhecido",
                     link_origem=url,
@@ -329,12 +357,20 @@ def collect_sudene(source_row: dict[str, Any], max_pages: int = 3, max_records: 
     except Exception:
         pass
 
-    # 2) Fallback: links institucionais SUDENE gov.br enriquecidos via detail bundle
+    # 2) Páginas institucionais SUDENE (gov.br/sudene) enriquecidas via detail bundle
     if len(records) < max_records:
-        res = safe_request_page("https://www.gov.br/sudene/pt-br/assuntos/editais-e-chamadas", use_browser_fallback=True)
-        if res.get("ok"):
+        for ep in (
+            "https://www.gov.br/sudene/pt-br/assuntos/prdne",
+            "https://www.gov.br/sudene/pt-br/assuntos",
+            "https://www.gov.br/sudene/pt-br/acesso-a-informacao/licitacoes-e-contratos",
+        ):
+            res = safe_request_page(ep, use_browser_fallback=True)
+            if not res.get("ok"):
+                continue
             for lk in extract_candidate_links(res["html"], res["final_url"]):
                 if not re.search(r"edital|chamada|prdne|fdne|fomento|inova", f"{lk['text']} {lk['href']}", re.IGNORECASE) or len(lk["text"]) < 10:
+                    continue
+                if re.search(r"/assuntos/?$|/prdne/?$|#content", lk["href"], re.IGNORECASE) and lk["href"].rstrip("/") == ep.rstrip("/"):
                     continue
                 rid = make_id("sudene", lk["href"], lk["text"])
                 if rid in seen_ids:
@@ -366,42 +402,48 @@ def collect_sudene(source_row: dict[str, Any], max_pages: int = 3, max_records: 
                 ))
                 if len(records) >= max_records:
                     break
+            if len(records) >= max_records:
+                break
     return {"records": records, "paginas": 1, "state": "sucesso" if records else "vazio_confirmado"}
 
 
 def collect_pncp_gov(source_row: dict[str, Any], max_pages: int = 3, max_records: int = 25) -> dict[str, Any]:
     api_url = (
-        "https://pncp.gov.br/api/consulta/v1/contratacoes/publicas"
-        f"?q=inova%C3%A7%C3%A3o+pesquisa+desenvolvimento+tecnologia+marinha+defesa+portos&pagina=1&tam_pagina={min(max_records, 50)}"
+        "https://pncp.gov.br/api/search/"
+        f"?q=inova%C3%A7%C3%A3o+pesquisa+desenvolvimento+tecnologia&tipos_documento=edital&ordenacao=-data&pagina=1&tam_pagina={min(max_records, 25)}"
     )
+    items: list[dict[str, Any]] = []
     try:
         with httpx.Client(timeout=20.0) as client:
-            r = client.get(api_url, headers=build_scrape_headers(accept="application/json"))
-        if r.status_code != 200 or not r.content:
-            return {"records": [], "paginas": 0, "state": "erro_rede"}
-        data = r.json().get("data") or []
-    except Exception as exc:
-        return {"records": [], "paginas": 0, "state": "erro_rede", "mensagem": str(exc)}
+            r = client.get(api_url, headers=build_scrape_headers(accept="application/json, */*"))
+        if r.status_code == 200 and r.content:
+            items = r.json().get("items") or []
+    except Exception:
+        items = []
+
+    if not items:
+        return {"records": [], "paginas": 0, "state": "erro_rede", "mensagem": "PNCP Search API indisponível ou bloqueada"}
 
     records: list[dict[str, Any]] = []
-    for it in data[:max_records]:
-        obj = normalize_ws(it.get("objeto") or it.get("objetoCompra") or "")
+    for it in items[:max_records]:
+        obj = normalize_ws(it.get("description") or it.get("title") or "")
         if not obj:
             continue
-        org = (it.get("orgaoEntidade") or {}).get("razaoSocial") or "PNCP Gov"
-        det_u = it.get("linkSistemaOrigem") or "https://pncp.gov.br"
-        dl = parse_date_safe(str(it.get("dataEncerramentoProposta") or "").split("T")[0])
+        org = normalize_ws(it.get("orgao_nome") or "PNCP Gov")
+        det_u = resolve_url("https://pncp.gov.br", it.get("item_url") or "") or "https://pncp.gov.br"
+        dl = parse_date_safe(str(it.get("data_fim_vigencia") or "").split("T")[0])
+        val_fin = it.get("valor_global")
         records.append(make_base_record(
-            id_registro=make_id("pncp_gov", it.get("numeroControlePNCP") or obj, det_u),
+            id_registro=make_id("pncp_gov", it.get("numero_controle_pncp") or obj, det_u),
             entidade=org,
             pais_origem="Brasil",
-            titulo=obj[:280],
-            subtitulo=f"PNCP: {it.get('numeroContratacao') or ''}",
+            titulo=(it.get("title") or obj)[:280],
+            subtitulo=f"PNCP: {it.get('numero_controle_pncp') or ''}".strip(": "),
             descricao_resumida=obj[:700],
             tipo_oportunidade="Licitação",
-            modalidade=it.get("modalidadeNome"),
+            modalidade=it.get("modalidade_licitacao_nome"),
             instituicao_financiadora=org,
-            valor_financiado=it.get("valorTotalEstimado"),
+            valor_financiado=float(val_fin) if isinstance(val_fin, (int, float)) and val_fin > 0 else None,
             data_limite=dl.isoformat() if dl else None,
             status_oportunidade="aberto" if (dl and dl >= status_today()) else "desconhecido",
             link_origem="https://pncp.gov.br/",
@@ -480,9 +522,20 @@ def collect_fapesp(source_row: dict[str, Any], max_pages: int = 3, max_records: 
     for lk in cands:
         href = lk.get("href") or ""
         tit = lk.get("text") or ""
+        norm_tit = normalize_text(tit)
         if not (re.search(r"fapesp\.br/\d{4,6}/?$|pipe|pite|chamada|edital", href, re.IGNORECASE) and len(tit) >= 15):
             continue
-        if href in seen_urls or re.search(r"/chamadas/?$|estrategias-de-fomento|/2185/chamadas|comosubmeter|execucao|auxilios/", href, re.IGNORECASE):
+        if norm_tit in {
+            "chamadas de propostas", "consulta aos dados da instituicao", "para as empresas",
+            "chamadas abertas", "todas as chamadas", "mais informacoes", "como submeter",
+            "bolsas no pais", "auxilios a pesquisa",
+        }:
+            continue
+        if href in seen_urls or re.search(
+            r"/chamadas/?$|estrategias-de-fomento|/2185/chamadas|comosubmeter|execucao|auxilios/?$|/bolsas/?$|/instituicao|/indicadores|/transparencia",
+            href,
+            re.IGNORECASE,
+        ):
             continue
         seen_urls.add(href)
         tit = lk["text"]
@@ -501,6 +554,8 @@ def collect_fapesp(source_row: dict[str, Any], max_pages: int = 3, max_records: 
             val_fin = bun.get("valor_financiado") or parse_money_text(full_txt, pais_origem="Brasil")
             if bun.get("pdfs"):
                 pdf_u = bun["pdfs"][0]
+        if (not dl and not val_fin and not pdf_u) and (normalize_text(best_sum) == norm_tit or len(full_txt) < 160):
+            continue
         records.append(make_base_record(
             id_registro=make_id("fapesp", href, tit),
             entidade="FAPESP",
@@ -569,29 +624,66 @@ def collect_ics(source_row: dict[str, Any], max_pages: int = 3, max_records: int
 
 
 def collect_faperj(source_row: dict[str, Any], max_pages: int = 3, max_records: int = 20) -> dict[str, Any]:
-    url = "https://www.faperj.br/?id=editais"
+    url = "https://www.faperj.br/?id=28.5.7"
     res = safe_request_page(url, use_browser_fallback=True)
     if not res.get("ok"):
         return {"records": [], "paginas": 0, "state": "erro_rede"}
     records: list[dict[str, Any]] = []
+    seen_urls: set[str] = set()
     for lk in extract_candidate_links(res["html"], url):
-        if re.search(r"edital|chamada|faperj", f"{lk['text']} {lk['href']}", re.IGNORECASE) and len(lk["text"]) >= 15:
-            records.append(make_base_record(
-                id_registro=make_id("faperj", lk["href"], lk["text"]),
-                entidade="FAPERJ",
-                pais_origem="Brasil",
-                titulo=lk["text"],
-                descricao_resumida=lk["text"],
-                instituicao_financiadora="FAPERJ",
-                status_oportunidade="aberto",
-                link_origem=url,
-                link_detalhe=lk["href"],
-                idioma="pt",
-                localidade="Rio de Janeiro",
-                fonte_oficial="faperj",
-            ))
-            if len(records) >= max_records:
-                break
+        href = lk["href"]
+        tit = lk["text"]
+        if href in seen_urls or len(tit) < 12:
+            continue
+        if re.search(r"resultado|listagem|lista\s+das|lista\s+de\s+bolsas|homolog|errata|retifica|veja\s+a\s+lista|confira\s+a\s+listagem|galeria|conselho|sobre|quem-somos", f"{tit} {href}", re.IGNORECASE):
+            continue
+        is_pdf = href.lower().endswith(".pdf")
+        if not (is_pdf or re.search(r"edital|chamada|aux[ií]lio|programa\s+de\s+apoio", tit, re.IGNORECASE)):
+            continue
+        if not re.search(r"edital|chamada|aux[ií]lio", f"{tit} {href.split('/')[-1]}", re.IGNORECASE):
+            continue
+        seen_urls.add(href)
+        is_pdf = href.lower().endswith(".pdf")
+        full_txt = tit
+        dl = None
+        val_fin = None
+        pdf_u = href if is_pdf else None
+        if is_pdf:
+            ptxt = extract_text_from_pdf_url(href, max_pages=12)
+            if ptxt:
+                full_txt = ptxt
+                dl = extract_submission_deadline_strict(ptxt)
+                val_fin = parse_money_text(ptxt, pais_origem="Brasil")
+        else:
+            bun = extract_detail_bundle(href, fallback_title=tit, use_browser_fallback=False, pais_origem="Brasil", follow_subpages=False)
+            if bun.get("ok"):
+                full_txt = bun.get("text") or tit
+                dl = parse_date_safe(bun["deadline"]) if bun.get("deadline") else extract_submission_deadline_strict(full_txt)
+                val_fin = bun.get("valor_financiado") or parse_money_text(full_txt, pais_origem="Brasil")
+                if bun.get("pdfs"):
+                    pdf_u = bun["pdfs"][0]
+        best_sum = extract_best_summary(full_txt, title=tit, max_chars=700) or tit
+        records.append(make_base_record(
+            id_registro=make_id("faperj", href, tit),
+            entidade="FAPERJ",
+            pais_origem="Brasil",
+            titulo=tit[:280],
+            descricao_resumida=best_sum[:700],
+            descricao_completa=full_txt[:4000],
+            texto_bruto=full_txt[:25000] if len(full_txt) > len(tit) else None,
+            instituicao_financiadora="FAPERJ",
+            valor_financiado=val_fin,
+            data_limite=dl.isoformat() if dl else None,
+            status_oportunidade="encerrado" if (dl and dl < status_today()) else ("aberto" if dl else "desconhecido"),
+            link_origem=url,
+            link_detalhe=href,
+            link_documento_pdf=pdf_u,
+            idioma="pt",
+            localidade="Rio de Janeiro",
+            fonte_oficial="faperj",
+        ))
+        if len(records) >= max_records:
+            break
     return {"records": records, "paginas": 1, "state": "sucesso" if records else "vazio_confirmado"}
 
 
@@ -613,6 +705,7 @@ def collect_ics(source_row: dict[str, Any], max_pages: int = 3, max_records: int
         det_txt = extract_structured_page_text(det["html"])[:15000] if det.get("ok") else ""
         sched = resolve_schedule([{"events": extract_labeled_events(det_txt), "ordem": 1}]) if det_txt else {}
         dl_s = str(sched.get("data_limite") or "")[:10] or None
+        val_fin = parse_money_text(det_txt, pais_origem="Brasil") if det_txt else None
         is_closed = bool(re.search(r"inscri[çc][õo]es\s+encerradas|edital\s+encerrado|chamada\s+encerrada", det_txt[:1500], re.IGNORECASE))
         st_op = "encerrado" if (is_closed or (dl_s and dl_s < status_today().isoformat())) else ("aberto" if dl_s else "desconhecido")
         records.append(make_base_record(
@@ -620,11 +713,12 @@ def collect_ics(source_row: dict[str, Any], max_pages: int = 3, max_records: int
             entidade="iCS",
             pais_origem="Brasil",
             titulo=tit,
-            descricao_resumida=det_txt[:450] if det_txt else tit,
+            descricao_resumida=(extract_best_summary(det_txt, html_text=(det["html"] if det.get("ok") else ""), title=tit, max_chars=700) or det_txt[:450]) if det_txt else tit,
             descricao_completa=det_txt[:4000] if det_txt else None,
             texto_bruto=det_txt[:15000] if det_txt else None,
             tipo_oportunidade="Fomento à pesquisa",
             instituicao_financiadora="Instituto Clima e Sociedade (iCS)",
+            valor_financiado=val_fin,
             data_limite=dl_s,
             status_oportunidade=st_op,
             link_origem=url,

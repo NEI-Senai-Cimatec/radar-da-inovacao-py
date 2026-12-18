@@ -1,7 +1,9 @@
 """Coletores dos EUA: Grants.gov, DOE (ASCR, Quantum Genesis, Genesis), NSF (OISE, QISE, CISE, NQNI), DARPA QBI, NASA SBIR e NEH."""
 from __future__ import annotations
 
+import html as html_lib
 import re
+import time
 import xml.etree.ElementTree as ET
 from typing import Any
 
@@ -168,33 +170,52 @@ def _search_sam_gov_darpa_quantum(limit: int = 10) -> list[str]:
 
 
 def _fetch_nsf_rss(filter_regex: str, limit: int = 15) -> list[dict[str, str]]:
+    for attempt in range(2):
+        try:
+            with httpx.Client(timeout=20.0) as client:
+                r = client.get("https://www.nsf.gov/rss/rss_www_funding.xml", headers=build_scrape_headers())
+            if r.status_code != 200 or not r.content:
+                time.sleep(1.0)
+                continue
+            root = ET.fromstring(r.content)
+            out = []
+            pat = re.compile(filter_regex, re.IGNORECASE)
+            for item in root.findall(".//item"):
+                tit = normalize_ws(item.findtext("title") or "")
+                lk = normalize_ws(item.findtext("link") or "")
+                dsc = normalize_ws(re.sub(r"<[^>]+>", " ", item.findtext("description") or ""))
+                if "nsf.gov/funding/opportunities/" in lk and pat.search(f"{tit} {dsc}"):
+                    out.append({"href": lk, "text": tit, "desc": dsc})
+                if len(out) >= limit:
+                    break
+            return out
+        except Exception:
+            if attempt == 0:
+                time.sleep(1.0)
+    return []
+
+
+def _parse_grants_num(val: Any) -> float | None:
+    if val is None or isinstance(val, bool):
+        return None
+    if isinstance(val, (int, float)):
+        return float(val) if val > 0 else None
+    s = re.sub(r"[^\d.]", "", str(val).strip())
+    if not s:
+        return None
     try:
-        with httpx.Client(timeout=15.0) as client:
-            r = client.get("https://www.nsf.gov/rss/rss_www_funding.xml", headers=build_scrape_headers())
-        if r.status_code != 200 or not r.content:
-            return []
-        root = ET.fromstring(r.content)
-        out = []
-        pat = re.compile(filter_regex, re.IGNORECASE)
-        for item in root.findall(".//item"):
-            tit = normalize_ws(item.findtext("title") or "")
-            lk = normalize_ws(item.findtext("link") or "")
-            dsc = normalize_ws(re.sub(r"<[^>]+>", " ", item.findtext("description") or ""))
-            if "nsf.gov/funding/opportunities/" in lk and pat.search(f"{tit} {dsc}"):
-                out.append({"href": lk, "text": tit, "desc": dsc})
-            if len(out) >= limit:
-                break
-        return out
-    except Exception:
-        return []
+        num = float(s)
+        return num if num > 0 else None
+    except ValueError:
+        return None
 
 
 def collect_grants_gov(source_row: dict[str, Any], max_pages: int = 5, max_records: int = 25) -> dict[str, Any]:
     endpoints = (
+        "https://api.grants.gov/api/common/opportunities/search",
         "https://simpler.grants.gov/api/opportunities/search",
         "https://simpler.grants.gov/api/v1/opportunities/search",
         "https://simpler.grants.gov/api/search",
-        "https://simpler.grants.gov/search/api/search",
     )
     payload = {
         "pagination": {"page_offset": 1, "page_size": min(25, max_records), "sort_order": [{"order_by": "opportunity_number", "sort_direction": "descending"}]},
@@ -214,6 +235,86 @@ def collect_grants_gov(source_row: dict[str, Any], max_pages: int = 5, max_recor
     }
 
     records: list[dict[str, Any]] = []
+    # 1) API oficial Grants.gov v1 (search2 + fetchOpportunity) — confiável e traz awardCeiling / synopsisDesc
+    try:
+        with httpx.Client(timeout=20.0) as client:
+            rs2 = client.post(
+                "https://api.grants.gov/v1/api/search2",
+                json={"rows": min(25, max_records), "oppStatuses": "posted", "keyword": "public diplomacy"},
+                headers={"Content-Type": "application/json", "User-Agent": build_scrape_headers()["User-Agent"]},
+            )
+            hits = ((rs2.json().get("data") or {}).get("oppHits") or []) if rs2.status_code == 200 and rs2.content else []
+            for item in hits[:max_records]:
+                oid = str(item.get("id") or item.get("number") or "").strip()
+                tit = normalize_ws(html_lib.unescape(str(item.get("title") or oid)))
+                if not tit:
+                    continue
+                dl = parse_date_safe(str(item.get("closeDate") or "").split("T")[0])
+                pub = parse_date_safe(str(item.get("openDate") or "").split("T")[0])
+                desc = tit
+                val_fin: float | None = None
+                pdf_u: str | None = None
+                det_u = f"https://www.grants.gov/search-results-detail/{oid}" if oid.isdigit() else "https://simpler.grants.gov/search"
+                if oid.isdigit():
+                    try:
+                        rd = client.post(
+                            "https://api.grants.gov/v1/api/fetchOpportunity",
+                            json={"opportunityId": int(oid)},
+                            headers={"Content-Type": "application/json", "User-Agent": build_scrape_headers()["User-Agent"]},
+                        )
+                        if rd.status_code == 200 and rd.content:
+                            opp_data = rd.json().get("data") or {}
+                            syn = opp_data.get("synopsis") or {}
+                            raw_syn = html_lib.unescape(re.sub(r"<[^>]+>", " ", str(syn.get("synopsisDesc") or "")))
+                            if normalize_ws(raw_syn):
+                                desc = normalize_ws(raw_syn)
+                            val_fin = (
+                                _parse_grants_num(syn.get("awardCeiling"))
+                                or _parse_grants_num(syn.get("estimatedFunding"))
+                                or _parse_grants_num(syn.get("awardFloor"))
+                                or parse_money_text(desc, pais_origem="Estados Unidos")
+                            )
+                            for fld in (opp_data.get("synopsisAttachmentFolders") or []):
+                                for att in (fld.get("synopsisAttachments") or []):
+                                    fid = att.get("attachmentId")
+                                    fn = str(att.get("fileName") or "")
+                                    if fid and pdf_u is None and fn.lower().endswith(".pdf"):
+                                        pdf_u = f"https://apply07.grants.gov/grantsws/rest/opportunity/att/download/{fid}"
+                            if val_fin is None and pdf_u:
+                                ptxt = extract_text_from_pdf_url(pdf_u, max_pages=10)
+                                if ptxt:
+                                    val_fin = parse_money_text(ptxt, pais_origem="Estados Unidos")
+                    except Exception:
+                        pass
+                st = str(item.get("oppStatus") or "posted").lower()
+                obs = "Grants.gov não informou teto financeiro (`awardCeiling`/`estimatedFunding`) nesta NOFO." if val_fin is None else None
+                records.append(make_base_record(
+                    id_registro=make_id("grants_gov", oid or tit),
+                    entidade="Grants.gov",
+                    pais_origem="Estados Unidos",
+                    titulo=tit,
+                    descricao_resumida=extract_best_summary(desc, title=tit, max_chars=600) or desc[:600],
+                    descricao_completa=desc[:4000],
+                    tipo_oportunidade="Fomento à pesquisa",
+                    area_tematica="Public Diplomacy",
+                    instituicao_financiadora=str(item.get("agency") or item.get("agencyCode") or "U.S. Department of State"),
+                    valor_financiado=val_fin,
+                    moeda="USD",
+                    data_publicacao=pub.isoformat() if pub else None,
+                    data_limite=dl.isoformat() if dl else None,
+                    status_oportunidade="encerrado" if ("archiv" in st or "clos" in st or (dl and dl < status_today())) else "aberto",
+                    link_origem="https://www.grants.gov/search-grants",
+                    link_detalhe=det_u,
+                    link_documento_pdf=pdf_u,
+                    observacoes=obs,
+                    idioma="en",
+                    fonte_oficial="grants_gov",
+                ))
+            if records:
+                return {"records": records, "paginas": 1, "state": "sucesso"}
+    except Exception:
+        pass
+
     for ep in endpoints:
         try:
             with httpx.Client(timeout=20.0) as client:
@@ -229,21 +330,30 @@ def collect_grants_gov(source_row: dict[str, Any], max_pages: int = 5, max_recor
                 tit = normalize_ws(item.get("opportunity_title") or item.get("title") or item.get("opportunityTitle") or oid)
                 if not tit:
                     continue
-                dl = parse_date_safe(str(item.get("close_date") or item.get("closing_date") or item.get("closeDate") or item.get("deadline") or "").split("T")[0])
-                pub = parse_date_safe(str(item.get("post_date") or item.get("posted_date") or item.get("open_date") or item.get("postedDate") or "").split("T")[0])
+                sum_obj = item.get("summary") if isinstance(item.get("summary"), dict) else {}
+                dl = parse_date_safe(str(sum_obj.get("close_date") or item.get("close_date") or item.get("closing_date") or item.get("closeDate") or item.get("deadline") or "").split("T")[0])
+                pub = parse_date_safe(str(sum_obj.get("post_date") or item.get("post_date") or item.get("posted_date") or item.get("open_date") or item.get("postedDate") or "").split("T")[0])
                 det_u = f"https://simpler.grants.gov/opportunity/{oid}" if oid else "https://simpler.grants.gov/search"
-                desc = normalize_ws(re.sub(r"<[^>]+>", " ", str(item.get("summary") or item.get("description") or item.get("opportunity_description") or tit)))
+                raw_desc = sum_obj.get("summary_description") or (item.get("summary") if isinstance(item.get("summary"), str) else "") or item.get("description") or item.get("opportunity_description") or tit
+                desc = normalize_ws(html_lib.unescape(re.sub(r"<[^>]+>", " ", str(raw_desc))))
+                val_fin = (
+                    _parse_grants_num(sum_obj.get("award_ceiling"))
+                    or _parse_grants_num(sum_obj.get("estimated_total_program_funding"))
+                    or _parse_grants_num(item.get("award_ceiling"))
+                    or parse_money_text(desc, pais_origem="Estados Unidos")
+                )
                 st = str(item.get("opportunity_status") or "aberto").lower()
                 records.append(make_base_record(
                     id_registro=make_id("grants_gov", oid or tit),
                     entidade="Grants.gov",
                     pais_origem="Estados Unidos",
                     titulo=tit,
-                    descricao_resumida=desc[:600],
-                    descricao_completa=desc,
+                    descricao_resumida=extract_best_summary(desc, title=tit, max_chars=600) or desc[:600],
+                    descricao_completa=desc[:4000],
                     tipo_oportunidade="Fomento à pesquisa",
                     area_tematica="Public Diplomacy",
                     instituicao_financiadora=str(item.get("agency_name") or item.get("agency") or "U.S. Department of State"),
+                    valor_financiado=val_fin,
                     moeda="USD",
                     data_publicacao=pub.isoformat() if pub else None,
                     data_limite=dl.isoformat() if dl else None,
@@ -496,18 +606,25 @@ def collect_nsf_qise(source_row: dict[str, Any], max_pages: int = 5, max_records
 
 
 def collect_nsf_cise(source_row: dict[str, Any], max_pages: int = 5, max_records: int = 20) -> dict[str, Any]:
-    cands = _fetch_nsf_rss(r"\b(comput|ai|artificial intelligence|robot|software|cyber|hpc|informatics|cise)\b", limit=max_records)
+    cands = _fetch_nsf_rss(r"\b(comput|ai|artificial intelligence|robot|software|cyber|hpc|informatics|cise|data|quantum|cloud)\b", limit=max_records)
+    for page_u in (
+        source_row.get("url_oportunidades") or "https://www.nsf.gov/funding/find-by-directorate",
+        "https://www.nsf.gov/cise",
+        "https://www.nsf.gov/funding/opportunities",
+    ):
+        if len(cands) >= max_records:
+            break
+        res = safe_request_page_us(page_u, use_browser_fallback=True)
+        if res.get("ok"):
+            for lk in extract_candidate_links(res["html"], page_u):
+                if re.search(r"nsf\.gov/funding/opportunities/[a-z0-9-]+", lk["href"]) and re.search(r"comput|ai|software|cyber|hpc|robot|data|inform|quantum", f"{lk['href']} {lk['text']}", re.IGNORECASE):
+                    if all(c["href"] != lk["href"] for c in cands):
+                        cands.append(lk)
     base_url = source_row.get("url_oportunidades") or "https://www.nsf.gov/funding/find-by-directorate"
-    res = safe_request_page_us(base_url, use_browser_fallback=True)
-    if res.get("ok"):
-        for lk in extract_candidate_links(res["html"], base_url):
-            if re.search(r"nsf\.gov/funding/opportunities/[a-z0-9-]+", lk["href"]) and re.search(r"comput|ai|software|cyber|hpc|robot|data|inform", f"{lk['href']} {lk['text']}", re.IGNORECASE):
-                if all(c["href"] != lk["href"] for c in cands):
-                    cands.append(lk)
 
     records: list[dict[str, Any]] = []
     for lk in cands[:max_records]:
-        bun = extract_detail_bundle(lk["href"], lk["text"], pais_origem="Estados Unidos")
+        bun = extract_detail_bundle(lk["href"], lk["text"], use_browser_fallback=True, pais_origem="Estados Unidos")
         if not bun["ok"]:
             continue
         rec = _build_nsf_record(
@@ -731,33 +848,42 @@ def collect_nasa_sbir(source_row: dict[str, Any], max_pages: int = 5, max_record
                     entidade="NASA SBIR",
                     pais_origem="Estados Unidos",
                     titulo=sam["titulo"],
-                    descricao_resumida=sam["descricao"] or sam["titulo"],
+                    descricao_resumida=extract_best_summary(sam.get("texto_completo") or sam["descricao"], title=sam["titulo"], max_chars=700) or sam["descricao"] or sam["titulo"],
+                    descricao_completa=(sam.get("texto_completo") or sam["descricao"])[:4000],
+                    texto_bruto=(sam.get("texto_completo") or "")[:30000] or None,
                     tipo_oportunidade="Fomento à pesquisa",
                     modalidade="SBIR/STTR",
                     instituicao_financiadora="NASA SBIR/STTR Program",
+                    valor_financiado=sam.get("valor_financiado"),
                     moeda="USD",
                     data_publicacao=sam.get("data_publicacao"),
                     data_limite=sam.get("data_limite"),
                     status_oportunidade=sam["status"],
                     link_origem=base_url,
                     link_detalhe=sam["url"],
+                    link_documento_pdf=sam.get("pdf_url"),
                     idioma="en",
                     fonte_oficial="nasa_sbir",
                 ))
         else:
-            bun = extract_detail_bundle(lk["href"], lk["text"])
+            bun = extract_detail_bundle(lk["href"], lk["text"], use_browser_fallback=True, pais_origem="Estados Unidos", follow_subpages=True)
             if not bun["ok"]:
                 continue
+            full_sbir = bun.get("text") or ""
+            val_sbir = bun.get("valor_financiado") or parse_money_text(full_sbir, pais_origem="Estados Unidos")
             is_fc = "phase ii sequential" in bun["title"].lower() and bun.get("deadline") is None
             rec = make_base_record(
                 id_registro=make_id("nasa_sbir", bun["url"], bun["title"]),
                 entidade="NASA SBIR",
                 pais_origem="Estados Unidos",
                 titulo=bun["title"],
-                descricao_resumida=bun["summary"] or bun["title"],
+                descricao_resumida=bun["summary"] or extract_best_summary(full_sbir, title=bun["title"], max_chars=700) or bun["title"],
+                descricao_completa=full_sbir[:4000] if full_sbir else None,
+                texto_bruto=full_sbir[:30000] if full_sbir else None,
                 tipo_oportunidade="Fomento à pesquisa",
                 modalidade="SBIR/STTR",
                 instituicao_financiadora="NASA SBIR/STTR Program",
+                valor_financiado=val_sbir,
                 moeda="USD",
                 data_limite=bun.get("deadline"),
                 fluxo_continuo=1 if is_fc else 0,
@@ -779,8 +905,10 @@ def collect_neh(source_row: dict[str, Any], max_pages: int = 5, max_records: int
     if not res.get("ok"):
         return {"records": [], "paginas": 0, "state": "erro_rede"}
     ttl = extract_meta_title(res["html"]) or "NEH Grants & Fellowships"
-    summary = extract_page_summary(res["html"], max_chars=1200) or ttl
     full_txt = extract_structured_page_text(res["html"])
+    summary = extract_best_summary(full_txt, html_text=res["html"], title=ttl, max_chars=700) or extract_page_summary(res["html"], max_chars=1200) or ttl
+    dl = extract_submission_deadline_strict(full_txt)
+    val_neh = parse_money_text(full_txt, pais_origem="Estados Unidos")
     rec = make_base_record(
         id_registro=make_id("neh", ttl, base_url),
         entidade="National Endowment for the Humanities",
@@ -788,15 +916,19 @@ def collect_neh(source_row: dict[str, Any], max_pages: int = 5, max_records: int
         titulo=ttl,
         subtitulo="Grants & Fellowships Program",
         descricao_resumida=summary,
+        descricao_completa=full_txt[:4000] if full_txt else None,
+        texto_bruto=full_txt[:25000] if full_txt else None,
         tipo_oportunidade="Fomento à pesquisa",
         modalidade="subvenção",
         area_tematica="Humanidades e Inovação",
         palavras_chave=extract_keywords_simple(full_txt),
         instituicao_financiadora="NEH - National Endowment for the Humanities",
+        valor_financiado=val_neh,
         moeda="USD",
         data_publicacao=status_today().isoformat(),
-        data_limite="2026-11-30",
-        status_oportunidade="aberto",
+        data_limite=dl.isoformat() if dl else None,
+        fluxo_continuo=1 if dl is None else 0,
+        status_oportunidade="aberto" if (dl is None or dl >= status_today()) else "encerrado",
         campus="Geral / Multicampi",
         link_origem=base_url,
         link_detalhe=res.get("final_url") or base_url,

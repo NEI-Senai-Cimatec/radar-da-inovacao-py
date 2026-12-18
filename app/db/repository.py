@@ -208,7 +208,7 @@ def _row_completeness_score(row: dict[str, Any]) -> tuple[int, int, str, int]:
         score += 2
     if row.get("link_documento_pdf"):
         score += 1
-    fresh = str(row.get("ultima_atualizacao") or row.get("data_coleta") or row.get("data_captura") or "")
+    fresh = str(row.get("ultima_atualizacao") or row.get("data_hora_coleta") or row.get("data_coleta") or row.get("data_captura") or "")
     link = str(row.get("link_detalhe") or "")
     clean_url = 0 if "/!ut/p/" in link else 1
     return (is_manual, score, fresh, clean_url)
@@ -223,22 +223,36 @@ def _is_stale_or_junk_row(row: dict[str, Any]) -> bool:
     fonte = str(row.get("fonte_oficial") or "").strip().lower()
     entidade = normalize_text(str(row.get("entidade") or ""))
     link = str(row.get("link_detalhe") or "").lower()
-    desc = str(row.get("descricao_resumida") or "")
+    desc = str(row.get("descricao_resumida") or "").strip()
     norm_tit = normalize_text(tit)
+    norm_desc = normalize_text(desc)
 
     if len(re.sub(r"[^A-Za-z0-9À-ÿ]", "", tit)) <= 3:
         return True
-    if fonte == "aeb" and ("planalto.gov.br" in link or re.match(r"^(?:decreto|lei|portaria)\s+n[º°o]?", tit, re.IGNORECASE)):
+    if fonte == "aeb" and (
+        "planalto.gov.br" in link
+        or re.match(r"^(?:decreto|lei|portaria)\s+n[º°o]?", tit, re.IGNORECASE)
+        or (entidade == "agencia espacial brasileira" and not row.get("data_limite") and not row.get("valor_financiado"))
+    ):
         return True
     if fonte == "embrapa" and re.search(r"\b(?:preg[aã]o\s+eletr[oô]nico|dispensa\s+de\s+licita[cç][aã]o|inexigibilidade|srp|pe\s+\d+[-/]\d{4})\b", tit, re.IGNORECASE):
         return True
-    if fonte == "fapesp" and norm_tit in {"para as empresas", "chamadas abertas", "todas as chamadas", "mais informacoes"}:
+    if fonte == "fapesp" and norm_tit in {
+        "para as empresas", "chamadas abertas", "todas as chamadas", "mais informacoes",
+        "chamadas de propostas", "consulta aos dados da instituicao", "como submeter",
+        "bolsas no pais", "auxilios a pesquisa",
+    }:
         return True
     if (fonte in {"darpa", "darpa_quantum_benchmarking"} or "darpa" in entidade) and row.get("valor_financiado") is None:
         if re.match(r"^(?:special notice|rfi\s*:|future announcement\s*:|request for information)", tit, re.IGNORECASE):
             return True
-    if fonte in {"horizon_europe", "erc", "eu_quantum"}:
-        if (not row.get("data_limite")) and (not desc or "consulte o edital" in normalize_text(desc)):
+    if "official websites use .gov" in desc.lower() or "an official website of the united states government" in desc.lower():
+        return True
+    if fonte in {"horizon_europe", "erc", "quantum", "eu_quantum"}:
+        if (not row.get("data_limite")) and (not row.get("valor_financiado")):
+            if not desc or len(desc) < 25 or norm_desc == norm_tit or "consulte o edital" in norm_desc or re.match(r"^horizonte?[\s\-]", desc, re.IGNORECASE):
+                return True
+        if (not row.get("data_limite")) and (not desc or "consulte o edital" in norm_desc):
             if re.search(r"-(?:2021|2022|2023|2024)-", f"{tit} {row.get('subtitulo') or ''}"):
                 return True
     if fonte == "sudene" and "pncp.gov.br/app/editais?q=" in link and not row.get("valor_financiado") and not row.get("data_limite"):
@@ -246,17 +260,34 @@ def _is_stale_or_junk_row(row: dict[str, Any]) -> bool:
     return False
 
 
+_ENTITY_CANONICAL_MAP: dict[tuple[str, str], str] = {
+    ("sebrae", "SEBRAE / SENAI"): "Sebrae e SENAI",
+    ("secti_bahia", "Secretaria de Ciência, Tecnologia e Inovação da Bahia"): "SECTI-BA",
+    ("aeb", "Agência Espacial Brasileira"): "AEB",
+    ("sudene", "Superintendência do Desenvolvimento do Nordeste"): "SUDENE",
+}
+
+
 def _dedup_title_key(text: str) -> str:
     return re.sub(r"[\s\-–—_:/.,;()]+", " ", normalize_text(text)).strip()
 
 
 def cleanup_stale_and_duplicate_opportunities(db: Any) -> dict[str, int]:
-    """Remove ruído histórico e duplicatas por fonte/título normalizado, preservando sempre itens manuais."""
+    """Unifica nomes de entidade, remove ruído histórico e deduplica por fonte/título, preservando manuais."""
+    for (src_id, old_ent), new_ent in _ENTITY_CANONICAL_MAP.items():
+        try:
+            db.execute(
+                "UPDATE oportunidades SET entidade = ? WHERE fonte_oficial = ? AND entidade = ?",
+                [new_ent, src_id, old_ent],
+            )
+        except Exception:
+            pass
+
     avail_cols = set(db.list_columns("oportunidades"))
     desired_cols = [
         "id_registro", "fonte_oficial", "entidade", "titulo", "subtitulo", "descricao_resumida",
         "valor_financiado", "data_limite", "link_detalhe", "link_documento_pdf",
-        "data_coleta", "data_captura", "ultima_atualizacao", "data_exclusao",
+        "data_hora_coleta", "data_coleta", "data_captura", "ultima_atualizacao", "data_exclusao",
     ]
     sel_cols = [c for c in desired_cols if c in avail_cols] or ["id_registro", "fonte_oficial", "entidade", "titulo"]
     where_clause = " WHERE data_exclusao IS NULL OR data_exclusao = ''" if "data_exclusao" in avail_cols else ""
@@ -280,7 +311,7 @@ def cleanup_stale_and_duplicate_opportunities(db: Any) -> dict[str, int]:
         norm_tit = _dedup_title_key(str(row.get("titulo") or ""))
         if len(norm_tit) < 8:
             continue
-        if fonte in {"horizon_europe", "erc", "eu_quantum"} and row.get("subtitulo"):
+        if fonte in {"horizon_europe", "erc", "quantum", "eu_quantum"} and row.get("subtitulo"):
             key_tit = f"{norm_tit}||{_dedup_title_key(str(row.get('subtitulo') or ''))}"
         else:
             key_tit = norm_tit

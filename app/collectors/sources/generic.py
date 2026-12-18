@@ -7,6 +7,7 @@ from typing import Any
 from bs4 import BeautifulSoup
 
 from app.collectors.transport import (
+    extract_best_summary,
     extract_candidate_links,
     extract_detail_bundle,
     extract_keywords_simple,
@@ -125,28 +126,31 @@ def collect_generic_official(source_row: dict[str, Any], max_pages: int = 3, max
                 "ok": True,
                 "url": u,
                 "title": c["titulo"],
-                "summary": c["summary"],
+                "summary": extract_best_summary(ptxt or combined, title=c["titulo"], max_chars=700) or c["summary"],
                 "text": combined[:45000],
                 "pdfs": [u],
                 "deadline": None,
+                "valor_financiado": parse_money_text(combined, pais_origem=pais),
             }
         else:
-            bun = extract_detail_bundle(u, fallback_title=c["titulo"], use_browser_fallback=False, pais_origem=pais)
+            bun = extract_detail_bundle(u, fallback_title=c["titulo"], use_browser_fallback=True, pais_origem=pais, follow_subpages=True)
         if not bun.get("ok"):
             continue
         full_txt = bun.get("text") or c["summary"]
         dl = bun.get("deadline") or (extract_submission_deadline_strict(full_txt).isoformat() if extract_submission_deadline_strict(full_txt) else None)
         pub = extract_publication_date(full_txt)
+        best_sum = bun.get("summary") or extract_best_summary(full_txt, html_text=bun.get("html") or "", title=bun.get("title") or c["titulo"], max_chars=700) or c["summary"]
+        val_fin = bun.get("valor_financiado") or parse_money_text(full_txt, pais_origem=pais)
         records.append(make_base_record(
             id_registro=make_id(sid, u, bun.get("title") or c["titulo"]),
             entidade=ent,
             pais_origem=pais,
             titulo=(bun.get("title") or c["titulo"])[:300],
-            descricao_resumida=(bun.get("summary") or c["summary"])[:700],
+            descricao_resumida=best_sum[:700],
             descricao_completa=full_txt[:4000],
             palavras_chave=extract_keywords_simple(full_txt),
             instituicao_financiadora=source_row.get("nome_fonte") or ent,
-            valor_financiado=parse_money_text(full_txt, pais_origem=pais),
+            valor_financiado=val_fin,
             data_publicacao=pub.isoformat() if pub else None,
             data_limite=dl,
             status_oportunidade="aberto" if (dl and dl >= status_today().isoformat()) else "desconhecido",

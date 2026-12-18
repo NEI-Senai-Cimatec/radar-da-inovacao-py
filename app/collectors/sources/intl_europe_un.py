@@ -16,7 +16,9 @@ from app.collectors.transport import (
     extract_detail_bundle,
     extract_meta_title,
     extract_page_summary,
+    extract_pdf_links,
     extract_structured_page_text,
+    extract_text_from_pdf_url,
     fetch_playwright_page,
     make_base_record,
     make_id,
@@ -48,10 +50,8 @@ def collect_undp(source_row: dict[str, Any], max_pages: int = 5, max_records: in
     idx = raw_txt.find('{"recordcount":')
     if idx < 0:
         return {"records": [], "paginas": 1, "state": "erro_parser", "mensagem": "Payload JSONP UNDP não encontrado"}
-    end = raw_txt.rfind(")")
-    json_str = raw_txt[idx:end] if end > idx else raw_txt[idx:]
     try:
-        parsed = json.loads(json_str)
+        parsed, _end_idx = json.JSONDecoder().raw_decode(raw_txt, idx)
     except Exception as exc:
         return {"records": [], "paginas": 1, "state": "erro_parser", "mensagem": str(exc)}
 
@@ -106,7 +106,10 @@ def collect_daad(source_row: dict[str, Any], max_pages: int = 5, max_records: in
             f"{base_url}?type=a&q=&status=0&subject=0&onlydaad=0&detail_to_show=0"
             f"&target=48&origin=48&tab=&intention=&pg={pg}"
         )
-        res = safe_request_page(url, timeout=20.0, use_browser_fallback=True)
+        res = safe_request_page(url, timeout=28.0, use_browser_fallback=True)
+        if not res.get("ok"):
+            time.sleep(2.0)
+            res = safe_request_page(url, timeout=28.0, use_browser_fallback=True)
         if not res.get("ok"):
             break
         soup = BeautifulSoup(res["html"], "lxml")
@@ -138,20 +141,22 @@ def collect_daad(source_row: dict[str, Any], max_pages: int = 5, max_records: in
                         prazo_txt = dd_el.get_text(" ", strip=True)
             dl = extract_submission_deadline_strict(f"Prazo de inscrição: {prazo_txt}") if prazo_txt else None
             val_num = None
+            det_txt = ""
             if len(records) < max_records and "daad-brasil.org" in det_url:
-                det = safe_request_page(det_url, timeout=15.0, use_browser_fallback=False)
+                det = safe_request_page(det_url, timeout=20.0, use_browser_fallback=True)
                 if det.get("ok"):
                     det_txt = extract_structured_page_text(det["html"])
                     if dl is None:
                         dl = extract_submission_deadline_strict(det_txt)
-                    val_num = parse_money_text(det_txt)
+                    val_num = parse_money_text(det_txt, pais_origem="Alemanha")
+            best_sum = teaser or (extract_best_summary(det_txt, title=tit, max_chars=700) if det_txt else "") or tit
             records.append(make_base_record(
                 id_registro=make_id("daad", tit, daad_id),
                 entidade="DAAD",
                 pais_origem="Alemanha",
                 titulo=tit,
-                descricao_resumida=teaser or tit,
-                descricao_completa=teaser or tit,
+                descricao_resumida=best_sum[:700],
+                descricao_completa=(det_txt[:4000] if det_txt else teaser or tit),
                 tipo_oportunidade="Bolsas",
                 instituicao_financiadora="DAAD",
                 valor_financiado=val_num,
@@ -366,24 +371,40 @@ def collect_uk_pact(source_row: dict[str, Any], max_pages: int = 3, max_records:
         if not re.search(r"fund|call|proposal|grant|brazil|apply|opportunit|recovery|transition", f"{tit} {href}", re.IGNORECASE):
             continue
         seen_urls.add(href)
-        det = safe_request_page(href, timeout=15.0)
-        det_txt = extract_structured_page_text(det["html"])[:15000] if det.get("ok") else ""
+        det = safe_request_page(href, timeout=20.0, use_browser_fallback=True)
+        det_txt = extract_structured_page_text(det["html"])[:18000] if det.get("ok") else ""
+        pdfs = extract_pdf_links(det["html"], det.get("final_url") or href) if det.get("ok") else []
         dl_s = extract_submission_deadline_strict(det_txt) if det_txt else None
+        val_gbp = parse_money_text(det_txt, pais_origem="Reino Unido") if det_txt else None
+        if (dl_s is None or val_gbp is None) and pdfs:
+            for pu in pdfs[:2]:
+                ptxt = extract_text_from_pdf_url(pu, max_pages=12)
+                if not ptxt:
+                    continue
+                det_txt = f"{det_txt}\n\n{ptxt[:15000]}".strip()
+                if dl_s is None:
+                    dl_s = extract_submission_deadline_strict(ptxt)
+                if val_gbp is None:
+                    val_gbp = parse_money_text(ptxt, pais_origem="Reino Unido")
         dl_iso = dl_s.isoformat() if hasattr(dl_s, "isoformat") else (str(dl_s)[:10] if dl_s else None)
+        best_sum = (extract_best_summary(det_txt, html_text=(det["html"] if det.get("ok") else ""), title=tit, max_chars=700) or det_txt[:450]) if det_txt else tit
         records.append(make_base_record(
             id_registro=make_id("uk_pact", href, tit),
             entidade="UK PACT",
             pais_origem="Reino Unido",
             titulo=tit,
-            descricao_resumida=det_txt[:450] if det_txt else tit,
+            descricao_resumida=best_sum[:700],
             descricao_completa=det_txt[:4000] if det_txt else None,
             texto_bruto=det_txt[:15000] if det_txt else None,
             tipo_oportunidade="Fomento à pesquisa",
             instituicao_financiadora="UK PACT (UK Government ICF)",
+            valor_financiado=val_gbp,
+            moeda="GBP",
             data_limite=dl_iso,
             status_oportunidade="aberto" if (dl_iso and dl_iso >= status_today().isoformat()) else "desconhecido",
             link_origem=url,
             link_detalhe=href,
+            link_documento_pdf=pdfs[0] if pdfs else None,
             idioma="en",
             localidade="Reino Unido / Brasil",
             fonte_oficial="uk_pact",

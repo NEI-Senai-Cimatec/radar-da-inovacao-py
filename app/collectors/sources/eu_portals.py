@@ -26,7 +26,7 @@ from app.collectors.transport import (
 )
 from app.domain.schedule import extract_submission_deadline_strict
 from app.domain.status import parse_date_safe, status_today
-from app.domain.text_search import normalize_ws
+from app.domain.text_search import normalize_text, normalize_ws
 
 HEU_QUERY = '{"bool":{"must":[{"terms":{"frameworkProgramme":["43108390"]}}]}}'
 
@@ -253,6 +253,8 @@ def _run_eu_portal_query(
                 budget = budget_td
             if desc_td and len(desc_td) > len(desc):
                 desc = html_lib.unescape(desc_td)
+        if (not dl and not budget) and (not desc or len(desc.strip()) < 25 or normalize_text(desc) == normalize_text(titulo)):
+            continue
         if (not dl and not desc) and re.search(r"-(?:2021|2022|2023|2024)-", f"{titulo} {topic_id} {call_id}"):
             continue
         det_url = _clean_eu_portal_url(_first_val(md.get("esST_URL")) or str(item.get("url") or ""), topic_id)

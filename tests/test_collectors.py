@@ -244,3 +244,28 @@ def test_cleanup_stale_and_duplicate_opportunities(tmp_path):
     assert remaining == {"manual:keep1", "bndes_new"}
     tracked = {r["id_oportunidade"] for r in db.query("SELECT id_oportunidade FROM editais_rastreados")}
     assert tracked == {"bndes_new"}
+
+
+def test_cleanup_entity_unification_and_eu_quantum_nsf_banner(tmp_path):
+    from app.db.connection import Database
+    from app.db.repository import cleanup_stale_and_duplicate_opportunities, upsert_opportunities
+    from app.db.schema import init_database
+    from app.collectors.sources.us_federal import _parse_grants_num
+
+    assert _parse_grants_num("500000") == 500000.0
+    assert _parse_grants_num("none") is None
+
+    db = init_database(Database(db_path=str(tmp_path / "cleanup2.sqlite"), database_url=""))
+    upsert_opportunities(db, [
+        {"id_registro": "q_empty", "entidade": "EU Quantum Technologies", "fonte_oficial": "quantum", "titulo": "HORIZON-CL4-2023-HUMAN-01", "descricao_resumida": ""},
+        {"id_registro": "q_code", "entidade": "EU Quantum Technologies", "fonte_oficial": "quantum", "titulo": "HORIZON-JU-SNS-2024", "descricao_resumida": "HORIZONTE-JU-SNS-2024"},
+        {"id_registro": "nsf_banner", "entidade": "NSF CISE", "fonte_oficial": "nsf_cise", "titulo": "Robotics", "descricao_resumida": "An official website of the United States government Here's how you know Official websites use .gov"},
+        {"id_registro": "fapesp_nav", "entidade": "FAPESP", "fonte_oficial": "fapesp", "titulo": "Consulta aos Dados da Instituição", "descricao_resumida": "Consulta aos Dados da Instituição"},
+        {"id_registro": "sebrae_old_ent", "entidade": "SEBRAE / SENAI", "fonte_oficial": "sebrae", "titulo": "Edital de Inovação para a Indústria", "valor_financiado": 400000.0, "descricao_resumida": "Chamada contínua de P&D+i."},
+    ])
+    stats = cleanup_stale_and_duplicate_opportunities(db)
+    assert stats["deleted_junk"] == 4
+    rows = db.query("SELECT id_registro, entidade FROM oportunidades")
+    assert len(rows) == 1
+    assert rows[0]["id_registro"] == "sebrae_old_ent"
+    assert rows[0]["entidade"] == "Sebrae e SENAI"
