@@ -11,14 +11,18 @@ from bs4 import BeautifulSoup
 
 from app.collectors.transport import (
     build_scrape_headers,
+    extract_best_summary,
     extract_candidate_links,
+    extract_detail_bundle,
+    extract_doc_links,
     extract_pdf_links,
     extract_structured_page_text,
-    extract_text_from_pdf_url,
+    extract_text_from_doc_url,
     make_base_record,
     make_id,
     parse_money_text,
     safe_request_page,
+    unwrap_safelink,
 )
 from app.domain.schedule import extract_labeled_events, extract_submission_deadline_strict
 from app.domain.status import parse_date_safe, status_today
@@ -64,6 +68,42 @@ def _finep_fetch_documents(chamada_id: Any, token: str | None) -> list[dict[str,
     return []
 
 
+def _finep_extract_doc_links(docs: list[dict[str, Any]]) -> list[tuple[str, str]]:
+    """Extrai (url, legenda) de documentos Liferay FINEP priorizando Edital/Anexos/Cronograma."""
+    found: list[tuple[int, str, str]] = []
+    seen: set[str] = set()
+    for d in docs:
+        legenda = normalize_ws(str(d.get("legenda") or d.get("titulo") or d.get("nome") or ""))
+        for key in ("documentoProprietario", "documentoAberto"):
+            obj = d.get(key)
+            if isinstance(obj, dict):
+                href = str(((obj.get("link") or {}).get("href")) or "").strip()
+                name = normalize_ws(str(obj.get("name") or ((obj.get("link") or {}).get("label")) or ""))
+            else:
+                href, name = "", ""
+            if not href:
+                href = str(d.get("linkDownload") or d.get("url") or "").strip()
+            if not href:
+                continue
+            if not href.startswith("http"):
+                href = f"https://www.finep.gov.br{href}"
+            if href in seen:
+                continue
+            seen.add(href)
+            blob = f"{legenda} {name} {href}".lower()
+            if re.search(r"resultado|homologa|lista|errata.?resultado|ata\b", blob):
+                tier = 2
+            elif re.search(r"edital|chamada|regulamento|retifica|cronograma|anexo", blob) and key == "documentoProprietario":
+                tier = 0
+            elif key == "documentoProprietario":
+                tier = 1
+            else:
+                tier = 3
+            found.append((tier, href, f"{legenda} {name}".strip()))
+    found.sort(key=lambda x: x[0])
+    return [(u, lbl) for _, u, lbl in found]
+
+
 def collect_finep(source_row: dict[str, Any], max_pages: int = 3, max_records: int = 40) -> dict[str, Any]:
     abertas: list[dict[str, Any]] = []
     pg_count = 0
@@ -100,49 +140,70 @@ def collect_finep(source_row: dict[str, Any], max_pages: int = 3, max_records: i
         is_fc = bool(re.search(r"fluxo cont[ií]nuo", desc_raw, re.IGNORECASE))
         pdf_url = None
         st_finep = "aberto"
+        full_txt = desc_raw
 
         if dl is None:
             dl = extract_submission_deadline_strict(desc_raw)
-        if dl is None and not is_fc and token:
-            docs = _finep_fetch_documents(cid, token)
-            pdfs = [d for d in docs if str(d.get("linkDownload") or d.get("url") or "").lower().endswith(".pdf")]
-            for doc in pdfs[:2]:
-                du = doc.get("linkDownload") or doc.get("url")
-                if du and not str(du).startswith("http"):
-                    du = f"https://www.finep.gov.br{du}"
-                if du:
-                    pdf_url = pdf_url or du
-                    ptxt = extract_text_from_pdf_url(du, max_pages=10)
-                    if ptxt:
-                        dl_p = extract_submission_deadline_strict(ptxt)
-                        if dl_p:
-                            dl = dl_p
-                            break
+        val_fin = parse_money_text(desc_raw, pais_origem="Brasil")
+
+        # Leitura minuciosa de TODOS os anexos FINEP (documentoProprietario/documentoAberto) sempre que faltar prazo ou valor
+        doc_links = _finep_extract_doc_links(_finep_fetch_documents(cid, token)) if token else []
+        for du, _lbl in doc_links[:6]:
+            if pdf_url is None and ".pdf" in du.lower():
+                pdf_url = du
+            if dl is not None and val_fin is not None and len(full_txt) >= 600:
+                break
+            ptxt = extract_text_from_doc_url(du, max_pages=25)
+            if not ptxt:
+                continue
+            full_txt = f"{full_txt}\n\n[Anexo FINEP]: {ptxt[:22000]}"
+            if dl is None:
+                dl = extract_submission_deadline_strict(ptxt)
+            if val_fin is None:
+                val_fin = parse_money_text(ptxt, pais_origem="Brasil")
 
         det_url = f"https://www.finep.gov.br/e/chamada-publica/222684/{cid}"
-        if dl is None and not is_fc:
+        if dl is None or val_fin is None:
             html_res = safe_request_page(f"https://www.finep.gov.br/chamadas-publicas/chamadapublica/{db_id}", use_browser_fallback=False)
             if html_res.get("ok"):
                 stxt = extract_structured_page_text(html_res["html"])
-                dl = extract_submission_deadline_strict(stxt)
+                full_txt = f"{full_txt}\n\n{stxt[:15000]}"
+                if dl is None:
+                    dl = extract_submission_deadline_strict(stxt)
+                if val_fin is None:
+                    val_fin = parse_money_text(stxt, pais_origem="Brasil")
                 if "resultado final" in stxt.lower():
                     st_finep = "em_julgamento"
-                html_pdfs = extract_pdf_links(html_res["html"], html_res["final_url"])
-                if not pdf_url and html_pdfs:
-                    pdf_url = html_pdfs[0]
+                html_docs = extract_doc_links(html_res["html"], html_res["final_url"])
+                if not pdf_url:
+                    for hd in html_docs:
+                        if ".pdf" in hd.lower():
+                            pdf_url = hd
+                            break
+                for hd in html_docs[:4]:
+                    if dl is not None and val_fin is not None:
+                        break
+                    ptxt = extract_text_from_doc_url(hd, max_pages=25)
+                    if ptxt:
+                        full_txt = f"{full_txt}\n\n[Anexo Página]: {ptxt[:20000]}"
+                        if dl is None:
+                            dl = extract_submission_deadline_strict(ptxt)
+                        if val_fin is None:
+                            val_fin = parse_money_text(ptxt, pais_origem="Brasil")
 
+        best_summary = extract_best_summary(full_txt, title=tit, max_chars=700) or desc_raw[:700] or tit
         records.append(make_base_record(
             id_registro=make_id("finep", tit, det_url),
             entidade="FINEP",
             pais_origem="Brasil",
             titulo=tit,
-            descricao_resumida=desc_raw[:700] or tit,
-            descricao_completa=desc_raw[:4000] or tit,
+            descricao_resumida=best_summary,
+            descricao_completa=full_txt[:4000] or tit,
             tipo_oportunidade=str((it.get("tipoDeOportunidade") or {}).get("name") or "Fomento à pesquisa"),
             area_tematica=str((it.get("temaPrincipal") or {}).get("name") or "") or None,
             publico_alvo="; ".join(str(p.get("name") or "") for p in (it.get("publicoAlvo") or []) if p.get("name")) or None,
             instituicao_financiadora="Financiadora de Estudos e Projetos - FINEP",
-            valor_financiado=parse_money_text(desc_raw),
+            valor_financiado=val_fin,
             data_publicacao=pub.isoformat() if pub else None,
             data_limite=dl.isoformat() if dl else None,
             fluxo_continuo=1 if (is_fc and dl is None) else 0,
@@ -153,6 +214,7 @@ def collect_finep(source_row: dict[str, Any], max_pages: int = 3, max_records: i
             link_documento_pdf=pdf_url,
             idioma="pt",
             localidade=str((it.get("regiao") or {}).get("name") or "Brasil"),
+            texto_bruto=full_txt[:40000],
             fonte_oficial="finep",
         ))
     return {"records": records, "paginas": pg_count, "state": "sucesso" if records else "vazio_confirmado"}
@@ -206,27 +268,48 @@ def collect_bndes(source_row: dict[str, Any], max_pages: int = 3, max_records: i
             cur_title = txt
         elif el.name == "p" and cur_title:
             a = el.select_one("a[href]")
-            det_u = a["href"] if a else target_url
-            dl = extract_submission_deadline_strict(txt)
-            if dl is None and "worldlabs.org" in det_u:
-                wl = safe_request_page(det_u, use_browser_fallback=True)
-                if wl.get("ok"):
-                    dl = extract_submission_deadline_strict(extract_structured_page_text(wl["html"]))
+            det_u = unwrap_safelink(a["href"]) if a else target_url
+            if det_u.startswith("/"):
+                det_u = f"https://www.bndes.gov.br{det_u}"
+            full_txt = txt
+            dl = extract_submission_deadline_strict(full_txt)
+            val_fin = parse_money_text(full_txt, pais_origem="Brasil")
+            pdf_u = None
             closed = bool(re.search(r"j[aá] realizadas?|encerrad|finalizad|closed|homolog", f"{secao} {txt}", re.IGNORECASE))
+            if det_u and det_u != target_url and (not closed or dl is None or val_fin is None):
+                bun = extract_detail_bundle(det_u, cur_title, use_browser_fallback=True, pais_origem="Brasil", follow_subpages=True)
+                if bun.get("ok"):
+                    full_txt = f"{txt}\n\n{bun.get('text') or ''}"
+                    if dl is None and bun.get("deadline"):
+                        dl = parse_date_safe(bun["deadline"])
+                    if dl is None:
+                        dl = extract_submission_deadline_strict(full_txt)
+                    if val_fin is None:
+                        val_fin = bun.get("valor_financiado") or parse_money_text(full_txt, pais_origem="Brasil")
+                    if bun.get("pdfs"):
+                        pdf_u = bun["pdfs"][0]
+            obs = None
+            if val_fin is None:
+                obs = "Edital CPSI / Contratação de Inovação (BNDES): valores estimados frequentemente sigilosos ou ocultados (tarja/LGPD) antes da contratação."
             records.append(make_base_record(
                 id_registro=make_id("bndes", cur_title, det_u),
                 entidade="BNDES",
                 pais_origem="Brasil",
                 titulo=cur_title,
-                descricao_resumida=txt[:700],
+                descricao_resumida=extract_best_summary(full_txt, title=cur_title, max_chars=700) or txt[:700],
+                descricao_completa=full_txt[:4000],
+                texto_bruto=full_txt[:30000],
                 tipo_oportunidade="Licitação",
                 modalidade="contratacao de solucao inovadora",
                 instituicao_financiadora="Banco Nacional de Desenvolvimento Econômico e Social - BNDES",
+                valor_financiado=val_fin,
                 data_limite=dl.isoformat() if dl else None,
                 status_oportunidade="encerrado" if closed else ("aberto" if (dl and dl >= status_today()) else "desconhecido"),
                 status_oficial="encerrado" if closed else "aberto",
                 link_origem=target_url,
                 link_detalhe=det_u,
+                link_documento_pdf=pdf_u,
+                observacoes=obs,
                 idioma="pt",
                 localidade="Brasil",
                 fonte_oficial="bndes",

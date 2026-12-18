@@ -47,10 +47,12 @@ _RE_STAGE_INI = re.compile(
 _RE_STAGE_NOT_INI = re.compile(r"termino|encerramento|fim |prazo final|limite|deadline|due|clos")
 _RE_STAGE_FIM = re.compile(
     r"(termino|encerramento|fim |fim$|prazo final|ultimo dia|data limite|data final|fechamento|limite|prazo para|ate|deadline|due date|target date|proposals due|application deadline|submission deadline|nomination deadline|closing date|closing:|close date|closes on|closed\s*:|apply by|cutoff date|closing|submission close).*(recebimento|inscri|proposta|pre-proposta|submissao|envio|candidatura|postagem|formulario|proposal|application|apq)?"
-    r"|(recebimento|inscri\w*|submissao|envio de propostas|envio das propostas|envio das versoes finais|envio das pre-propostas|pre-propostas|proposals?|applications?).*(ate|deadline|due|target|closing|cutoff)"
+    r"|(recebimento|inscri\w*|submissao|envio|propostas?|candidaturas?|postagem|formulario).*(ate|deadline|due|target|closing|cutoff)"
     r"|\b(deadline|due date|target date|closing date|proposals due|apply by|due|nomination deadline|application deadline)\b"
     r"|^(full|preliminary) proposals?\b"
-    r"|(?:submissao|envio)\s+das\s+(?:pre-?propostas?|propostas?|versoes\s+finais)\b"
+    r"|(?:submissao|envio|recebimento)\s+(?:de|das|dos)\s+(?:pre-?propostas?|propostas?(?:\s+eletronicas?)?|versoes\s+finais|documentos)\b"
+    r"|periodo\s+de\s+(?:inscri\w*|submiss\w*|recebimento)"
+    r"|postagem\s+eletronica|apresentacao\s+(?:de|das)\s+propostas"
 )
 _RE_TIME_AFTER = re.compile(r"^\s*(?:,|;|-|as|às)?\s*(\d{1,2})\s*(?:h|:)\s*(\d{2})?", re.IGNORECASE)
 _RE_DATE_PREFIX = re.compile(r"^(?:até(?:\s+o\s+dia)?|ate(?:\s+o\s+dia)?|em|para|de|à|a|until|by|before)$")
@@ -188,7 +190,8 @@ def extract_labeled_events(text: str | None) -> list[ScheduleEvent]:
         hora = _extract_time_after(flat, en)
         snippet = f"{label} {tok}"[:240]
         if d_start is not None:
-            events.append(ScheduleEvent(etapa=etapa, data=d_start, hora=None, trecho=snippet))
+            start_etapa = "submissao_inicio" if etapa == "submissao_fim" else etapa
+            events.append(ScheduleEvent(etapa=start_etapa, data=d_start, hora=None, trecho=snippet))
         events.append(ScheduleEvent(etapa=etapa, data=d_end, hora=hora, trecho=snippet))
 
     for m in _RE_ISO_IN_TEXT.finditer(flat):

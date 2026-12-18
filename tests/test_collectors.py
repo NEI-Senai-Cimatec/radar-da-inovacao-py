@@ -97,3 +97,39 @@ def test_darpa_instrument_classification():
     assert _classify_darpa_instrument("CODORD Disruption Opportunity (DARPA-PA-25-01)") == "DO (Disruption Opportunity)"
     assert _classify_darpa_instrument("Young Faculty Award (DARPA-RA-25-02) Research Announcement") == "RA (Research Announcement)"
     assert _classify_darpa_instrument("Quantum Benchmarking Initiative (QBI) 2026 Announcement") == "PA / Solicitation"
+
+
+def test_liferay_pdf_uuid_and_finep_docs_extraction():
+    from app.collectors.transport import extract_pdf_links, extract_best_summary, parse_money_text
+    from app.collectors.sources.br_finep_bndes import _finep_extract_doc_links
+    from app.domain.schedule import extract_submission_deadline_strict
+
+    bnb_html = """
+    <html><body>
+      <a href="/documents/45887/10820144/Edital+FUNDECI+01_2026.pdf/2e7be3d1-bfce-fb48-8b86-fd5c74bd75fc?t=179692">Edital PDF</a>
+    </body></html>
+    """
+    pdfs = extract_pdf_links(bnb_html, "https://www.bnb.gov.br/fundeci/editais")
+    assert len(pdfs) == 1
+    assert "Edital+FUNDECI+01_2026.pdf/2e7be3d1-bfce-fb48-8b86-fd5c74bd75fc" in pdfs[0]
+
+    finep_docs = [
+        {"legenda": "Resultado Final", "documentoProprietario": {"link": {"href": "/documents/20120/res.pdf/111?download=true"}, "name": "res.pdf"}},
+        {"legenda": "Edital", "documentoProprietario": {"link": {"href": "/documents/20120/edital.pdf/222?download=true"}, "name": "edital.pdf"}},
+    ]
+    ranked = _finep_extract_doc_links(finep_docs)
+    assert len(ranked) == 2
+    assert "edital.pdf" in ranked[0][0]
+
+    full_txt = (
+        "Menu de Acessibilidade\nSeu navegador não consegue exibir corretamente.\n"
+        "1. DO OBJETO\nTem por objeto selecionar projetos de bioeconomia no semiárido nordestino com foco em inovação sustentável.\n"
+        "Período de inscrições: 01/02/2027 a 15/03/2027\n"
+    )
+    summary = extract_best_summary(full_txt, title="Edital BNB 01/2026")
+    assert "bioeconomia no semiárido" in summary
+    assert "Acessibilidade" not in summary
+
+    assert extract_submission_deadline_strict(full_txt).isoformat() == "2027-03-15"
+    assert parse_money_text("Bolsa mensal de 3 mil euros para pesquisa na Alemanha", "Alemanha") == 3000.0
+    assert parse_money_text("The monthly fellowship amount is €3,000 plus benefits.", "Alemanha") == 3000.0

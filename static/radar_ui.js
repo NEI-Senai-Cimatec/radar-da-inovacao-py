@@ -472,6 +472,9 @@
       // Open detail drawer trigger (blip, ticker item, row, or Consultar)
       var openEl = t.closest("[data-open-id]");
       if (openEl && window.Shiny) {
+        if (openEl.tagName === "A" || (t && t.closest && t.closest("a[href='#']"))) {
+          e.preventDefault();
+        }
         var oppId = openEl.getAttribute("data-open-id");
         if (oppId) {
           Shiny.setInputValue("v12_open_detail", { id: oppId, ts: Date.now() }, { priority: "event" });

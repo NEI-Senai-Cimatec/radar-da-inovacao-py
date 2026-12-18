@@ -371,7 +371,7 @@
       var campiCol = showObjeto ? "" : '<td class="small">' + ((r.eco_units && r.eco_units.length) ? esc(r.eco_units.join(", ")) : '<span class="text-muted">A classificar</span>') + "</td>";
       return "<tr>" +
         '<td><button type="button" class="' + starCls + '" data-star-id="' + esc(r.id_registro) + '">' + starChar + "</button></td>" +
-        '<td><a href="#" class="opp-link fw-semibold" data-open-id="' + esc(r.id_registro) + '">' + esc(r.titulo) + "</a>" +
+        '<td><a href="javascript:void(0)" role="button" class="opp-link fw-semibold" data-open-id="' + esc(r.id_registro) + '">' + esc(r.titulo) + "</a>" +
         '<div class="small text-muted">' + esc(r.abrangencia) + "</div></td>" +
         "<td>" + esc(r.entidade) + "</td>" +
         midCol +

@@ -98,7 +98,33 @@ def is_host_alive(url: str, timeout: float = 8.0) -> bool:
 
 
 def _needs_headless(url: str) -> bool:
-    return bool(re.search(r"cordis|ec\.europa|eurekanetwork|research-and-innovation", str(url or ""), re.IGNORECASE))
+    return bool(re.search(r"cordis|ec\.europa|eurekanetwork|research-and-innovation|worldlabs\.org", str(url or ""), re.IGNORECASE))
+
+
+def unwrap_safelink(url: str) -> str:
+    u = str(url or "").strip()
+    if "safelinks.protection.outlook.com" in u.lower():
+        try:
+            qs = parse_qs(urlsplit(u).query)
+            inner = (qs.get("url") or [None])[0]
+            if inner:
+                return unquote(str(inner)).strip()
+        except Exception:
+            pass
+    return u
+
+
+def _extract_meta_refresh_url(html_text: str, base_url: str) -> str:
+    if not html_text or len(html_text) > 8000:
+        return ""
+    m = re.search(
+        r"""<meta[^>]+http-equiv\s*=\s*["']?refresh["']?[^>]+content\s*=\s*["'][^"']*url\s*=\s*['"]?([^'">\s]+)""",
+        html_text,
+        re.IGNORECASE,
+    )
+    if not m:
+        return ""
+    return resolve_url(base_url, m.group(1).strip())
 
 
 def fetch_stealth_curl_cffi(url: str, timeout: float = 25.0) -> dict[str, Any]:
@@ -154,9 +180,15 @@ def safe_request_page(
             return pw
 
     err_msg = ""
+    cur_url = unwrap_safelink(url)
     try:
         with httpx.Client(timeout=timeout, follow_redirects=True, verify=verify_ssl) as client:
-            r = client.get(url, headers=hdrs)
+            r = client.get(cur_url, headers=hdrs)
+            for _ in range(2):
+                meta_next = _extract_meta_refresh_url(r.text, str(r.url))
+                if not meta_next or meta_next == str(r.url):
+                    break
+                r = client.get(meta_next, headers=hdrs)
         acq = classify_acquisition(r.text, r.status_code)
         if acq["ok"]:
             return {
@@ -168,18 +200,19 @@ def safe_request_page(
                 "acq": acq,
                 "method": "httpx",
             }
+        cur_url = str(r.url) or cur_url
         err_msg = acq["reason"]
     except Exception as exc:
         err_msg = str(exc)
 
     if use_browser_fallback:
-        cf = fetch_stealth_curl_cffi(url, timeout=timeout)
+        cf = fetch_stealth_curl_cffi(cur_url, timeout=timeout)
         acq_cf = classify_acquisition(cf.get("html"), cf.get("status"), cf.get("error"))
         if cf.get("ok") and acq_cf["ok"]:
             cf["acq"] = acq_cf
             return cf
 
-        pw = fetch_playwright_page(url)
+        pw = fetch_playwright_page(cur_url)
         acq_pw = classify_acquisition(pw.get("html"), pw.get("status"), pw.get("error"))
         if pw.get("ok") and acq_pw["ok"]:
             pw["acq"] = acq_pw
@@ -326,11 +359,61 @@ def extract_text_from_pdf_url(pdf_url: str, timeout: float = 30.0, max_pages: in
     return ""
 
 
+def extract_text_from_doc_url(doc_url: str, timeout: float = 30.0, max_pages: int = 25) -> str:
+    """Extrai texto de documentos .pdf, .docx ou .odt (incluindo URLs Liferay com UUID após a extensão)."""
+    if not doc_url:
+        return ""
+    low = doc_url.lower()
+    if re.search(r"\.pdf(?:[/?#]|$)", low) or ("download=true" in low and ".odt" not in low and ".docx" not in low):
+        txt = extract_text_from_pdf_url(doc_url, timeout=timeout, max_pages=max_pages)
+        if txt:
+            return txt
+    _RATE_LIMITER.wait(doc_url)
+    for verify in (True, False):
+        try:
+            with httpx.Client(timeout=timeout, follow_redirects=True, verify=verify) as client:
+                r = client.get(doc_url, headers=build_scrape_headers())
+            if r.status_code >= 400 or not r.content:
+                continue
+            ctype = (r.headers.get("content-type") or "").lower()
+            raw = r.content
+            if raw[:4] == b"%PDF" or "application/pdf" in ctype:
+                return extract_text_from_pdf_bytes(raw, max_pages=max_pages)
+            if ".docx" in low or "wordprocessingml" in ctype:
+                import io
+                from docx import Document
+
+                doc = Document(io.BytesIO(raw))
+                parts = [p.text for p in doc.paragraphs if p.text and p.text.strip()]
+                for tbl in doc.tables:
+                    for row in tbl.rows:
+                        parts.append(" | ".join(c.text.strip() for c in row.cells if c.text.strip()))
+                return normalize_lines_ws("\n".join(parts))
+            if ".odt" in low or "opendocument.text" in ctype:
+                import io
+                import zipfile
+                import xml.etree.ElementTree as ET
+
+                with zipfile.ZipFile(io.BytesIO(raw)) as zf:
+                    if "content.xml" in zf.namelist():
+                        xml_bytes = zf.read("content.xml")
+                        root = ET.fromstring(xml_bytes)
+                        return normalize_lines_ws(" ".join(root.itertext()))
+        except Exception:
+            continue
+    return ""
+
+
 def extract_structured_page_text(html_text: str) -> str:
     if not html_text:
         return ""
     soup = BeautifulSoup(html_text, "lxml")
-    for tag in soup(["script", "style", "noscript", "svg", "nav", "header", "footer"]):
+    for tag in soup(["script", "style", "noscript", "svg"]):
+        tag.decompose()
+    for tag in soup(["nav", "header", "footer"]):
+        # Nunca remove wrapper que contém o conteúdo principal (ex.: portal FAPESP com <header> envolvendo <main>)
+        if tag.find(["main", "article"]) is not None or tag.select_one("#content, .content, #content-core"):
+            continue
         tag.decompose()
     for sel in (
         ".social-links", "#social-links", ".toggle-social-links", ".social-share",
@@ -338,7 +421,8 @@ def extract_structured_page_text(html_text: str) -> str:
         "#viewlet-above-content", "#viewlet-below-content", ".share-buttons",
     ):
         for el in soup.select(sel):
-            el.decompose()
+            if el.find(["main", "article"]) is None:
+                el.decompose()
     return normalize_lines_ws(soup.get_text("\n"))
 
 
@@ -360,39 +444,139 @@ def extract_meta_title(html_text: str) -> str:
 _SUMMARY_BOILERPLATE_RE = re.compile(
     r"proposal\s*&\s*award\s+policies|pappg|select\s+print\s+to\s+pdf|save\s+a\s+pdf\s+of\s+this\s+solicitation|"
     r"updated\s+its\s+research\s+security\s+policies|official\s+website\s+of\s+the\s+united\s+states|"
-    r"skip\s+to\s+main\s+content|enable\s+javascript|utilizamos\s+cookies|pol[íi]tica\s+de\s+privacidade",
+    r"skip\s+to\s+main\s+content|enable\s+javascript|utilizamos\s+cookies|pol[íi]tica\s+de\s+privacidade|"
+    r"menu\s+de\s+acessibilidade|alto\s+contraste|vlibras|mapa\s+do\s+site|compartilhe\s+por|"
+    r"navegador\s+n[ãa]o\s+consegue\s+exibir|todos\s+os\s+direitos\s+reservados|ir\s+para\s+o\s+conte[úu]do",
     re.IGNORECASE,
 )
+
+_SUMMARY_HEADING_PRIORITY_RE = re.compile(
+    r"^(?:\d+(?:\.\d+)*\s*[-–.)]?\s*)?(?:do\s+objeto|objeto(?:\s+da\s+chamada|\s+do\s+edital)?|"
+    r"do\s+objetivo|objetivos?|resumo(?:\s+executivo)?|s[íi]ntese|sinopse|apresenta[çc][ãa]o|"
+    r"finalidade|sobre\s+(?:o\s+edital|a\s+chamada|o\s+programa)|introdu[çc][ãa]o|"
+    r"synopsis|program\s+summary|executive\s+summary|summary|overview|abstract|"
+    r"funding\s+opportunity\s+description|purpose|scope|background|description)\b[:\s\-–]*",
+    re.IGNORECASE,
+)
+
+_SUMMARY_CONTEXT_SIGNAL_RE = re.compile(
+    r"\b(?:tem\s+por\s+objeto|tem\s+como\s+objetivo|visa\s+apoiar|destina-se\s+a|selecionar\s+propostas|"
+    r"apoio\s+financeiro|conceder\s+bolsas|fomentar|subven[çc][ãa]o|"
+    r"aims\s+to|seeks\s+to|invests\s+in|supports\s+research|invites\s+proposals|provides\s+funding|intended\s+to)\b",
+    re.IGNORECASE,
+)
+
+
+def extract_best_summary(
+    full_text: str | None = "",
+    html_text: str = "",
+    title: str = "",
+    max_chars: int = 700,
+) -> str:
+    """Lê todo o conteúdo extraído (HTML + anexos) e pontua blocos para escolher o melhor resumo/objeto."""
+    candidates: list[tuple[int, int, str]] = []
+    seen: set[str] = set()
+    clean_title = normalize_text(title)
+
+    def _add_candidate(raw_txt: str, bonus: int = 0, order: int = 0) -> None:
+        txt = normalize_ws(re.sub(r"\s+", " ", str(raw_txt or "")))
+        txt = re.sub(r"^\s*(?:Synopsis|Summary|Overview|Objeto|Do\s+Objeto|Resumo|Objetivo|Apresenta[çc][ãa]o)\s*[:\-–]\s*", "", txt, flags=re.IGNORECASE).strip()
+        if len(txt) < 40 or _SUMMARY_BOILERPLATE_RE.search(txt):
+            return
+        nt = normalize_text(txt)
+        if not nt or nt in seen:
+            return
+        seen.add(nt)
+        if clean_title and (nt == clean_title or (len(nt) < len(clean_title) + 25 and clean_title in nt)):
+            return
+        score = bonus
+        if _SUMMARY_HEADING_PRIORITY_RE.search(raw_txt or ""):
+            score += 120
+        if _SUMMARY_CONTEXT_SIGNAL_RE.search(txt):
+            score += 45
+        if 120 <= len(txt) <= 1200:
+            score += 25
+        elif len(txt) < 80:
+            score -= 20
+        if re.search(r"^(?:voltar|clique\s+aqui|acesse|edital\s+n[ºo°]|chamada\s+p[uú]blica\s+n[ºo°])\b", txt, re.IGNORECASE) and len(txt) < 110:
+            score -= 50
+        candidates.append((score, -order, txt))
+
+    idx = 0
+    if html_text:
+        soup = BeautifulSoup(html_text, "lxml")
+        for sel, bns in (
+            (".field-funding-synopsis", 150),
+            (".program__synopsis", 150),
+            ("[itemprop='description']", 120),
+            (".chamadas-publicas-content p", 95),
+            (".journal-content-article p, .asset-full-content p", 90),
+            ("main article p, #content-core p, .entry-content p", 60),
+        ):
+            for el in soup.select(sel):
+                idx += 1
+                _add_candidate(el.get_text(" ", strip=True), bonus=bns, order=idx)
+
+        for h in soup.select("h1, h2, h3, h4, strong, b"):
+            ht = normalize_ws(h.get_text(" ", strip=True))
+            if _SUMMARY_HEADING_PRIORITY_RE.search(ht):
+                nxt = h.find_next_sibling(["p", "div", "ul"])
+                if nxt:
+                    idx += 1
+                    _add_candidate(nxt.get_text(" ", strip=True), bonus=135, order=idx)
+
+        meta = soup.find("meta", attrs={"name": "description"}) or soup.find("meta", attrs={"property": "og:description"})
+        if meta and meta.get("content"):
+            idx += 1
+            _add_candidate(meta.get("content"), bonus=35, order=idx)
+
+    if full_text:
+        lines = [normalize_ws(ln) for ln in str(full_text).splitlines() if normalize_ws(ln)]
+        i = 0
+        while i < len(lines):
+            ln = lines[i]
+            if _SUMMARY_HEADING_PRIORITY_RE.match(ln):
+                rest = _SUMMARY_HEADING_PRIORITY_RE.sub("", ln).strip()
+                buf = [rest] if len(rest) >= 25 else []
+                j = i + 1
+                while j < len(lines) and len(" ".join(buf)) < max_chars and j <= i + 4:
+                    if re.match(r"^(?:\d+\s*[-–.]\s*[A-ZÀ-Ú]{3,}|[A-ZÀ-Ú\s]{6,}:?$)", lines[j]):
+                        break
+                    if not _SUMMARY_BOILERPLATE_RE.search(lines[j]):
+                        buf.append(lines[j])
+                    j += 1
+                if buf:
+                    idx += 1
+                    _add_candidate(" ".join(buf), bonus=130, order=idx)
+            elif len(ln) >= 65:
+                idx += 1
+                _add_candidate(ln, bonus=20, order=idx)
+            i += 1
+
+    if not candidates:
+        fallback = normalize_ws(full_text or "")
+        return (fallback[:max_chars] if fallback and not _SUMMARY_BOILERPLATE_RE.search(fallback[:200]) else normalize_ws(title))[:max_chars]
+
+    candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    best = candidates[0][2]
+    if len(best) <= max_chars:
+        return best
+    cut = best[:max_chars]
+    last_dot = max(cut.rfind(". "), cut.rfind("; "))
+    if last_dot >= int(max_chars * 0.55):
+        return cut[: last_dot + 1].strip()
+    return cut.rstrip(" ,;:-") + "..."
 
 
 def extract_page_summary(html_text: str, max_chars: int = 1200) -> str:
     if not html_text:
         return ""
-    soup = BeautifulSoup(html_text, "lxml")
-    for sel in (".field-funding-synopsis", ".program__synopsis", "[itemprop='description']"):
-        el = soup.select_one(sel)
-        if el:
-            txt = normalize_ws(re.sub(r"^\s*Synopsis\s*:?\s*", "", el.get_text(" ", strip=True), flags=re.IGNORECASE))
-            if len(txt) >= 50 and not _SUMMARY_BOILERPLATE_RE.search(txt):
-                return txt[:max_chars]
-
-    meta = soup.find("meta", attrs={"name": "description"}) or soup.find("meta", attrs={"property": "og:description"})
-    meta_txt = normalize_ws(meta.get("content")) if meta and meta.get("content") else ""
-    if _SUMMARY_BOILERPLATE_RE.search(meta_txt):
-        meta_txt = ""
-    paras = []
-    for p in soup.select("main p, article p, .content p, #content p, p"):
-        pt = normalize_ws(p.get_text(" ", strip=True))
-        if len(pt) >= 40 and not _SUMMARY_BOILERPLATE_RE.search(pt):
-            paras.append(pt)
-    joined = " ".join(paras[:4])
-    res = joined if len(joined) >= len(meta_txt) else meta_txt
-    return res[:max_chars]
+    return extract_best_summary(extract_structured_page_text(html_text), html_text=html_text, max_chars=max_chars)
 
 
 _PDF_WRAPPER_PARAM_KEYS = ("file", "url", "src", "pdf", "doc", "path")
 _PDF_HIGH_PRIORITY_RE = re.compile(
-    r"edital|chamada|chamamento|solicitation|announcement|regulamento|retifica|termo|aof|authorisation.?of.?funding|funding|anexo",
+    r"edital|chamada|chamamento|solicitation|announcement|regulamento|retifica|termo|aof|authorisation.?of.?funding|funding|anexo|cronograma",
     re.IGNORECASE,
 )
 _PDF_LOW_PRIORITY_RE = re.compile(
@@ -402,7 +586,7 @@ _PDF_LOW_PRIORITY_RE = re.compile(
 
 
 def _unwrap_pdf_url(raw_url: str, base_url: str) -> str:
-    resolved = resolve_url(base_url, raw_url)
+    resolved = resolve_url(base_url, unwrap_safelink(raw_url))
     if not resolved:
         return ""
     try:
@@ -411,13 +595,13 @@ def _unwrap_pdf_url(raw_url: str, base_url: str) -> str:
         for key in _PDF_WRAPPER_PARAM_KEYS:
             for val in qs.get(key, []):
                 candidate = unquote(str(val or "")).strip()
-                if re.search(r"\.pdf(?:[?#].*)?$", candidate, re.IGNORECASE):
+                if re.search(r"\.pdf(?:[/?#]|$)", candidate, re.IGNORECASE):
                     inner = resolve_url(base_url, candidate)
                     if inner:
                         return inner
     except Exception:
         pass
-    if re.search(r"\.pdf(?:[?#].*)?$", resolved, re.IGNORECASE):
+    if re.search(r"\.pdf(?:[/?#]|$)", resolved, re.IGNORECASE):
         return resolved
     return ""
 
@@ -454,11 +638,30 @@ def extract_pdf_links(html_text: str, base_url: str) -> list[str]:
     for attr in ("data-pdf", "data-file", "data-src", "data-url", "data-href"):
         for el in soup.select(f"[{attr}]"):
             _add(el.get(attr), normalize_ws(el.get_text(" ", strip=True)))
-    for m in re.finditer(r"https?://[^\s\"'<>()]+\.pdf(?:\?[^\s\"'<>()]*)?", html_text, re.IGNORECASE):
+    for m in re.finditer(r"https?://[^\s\"'<>()]+\.pdf(?:/[a-zA-Z0-9-]+)?(?:\?[^\s\"'<>()]*)?", html_text, re.IGNORECASE):
         _add(m.group(0), "")
 
     ordered = sorted(candidates.items(), key=lambda kv: _pdf_priority_key(kv[0], kv[1]))
     return [u for u, _ in ordered]
+
+
+def extract_doc_links(html_text: str, base_url: str) -> list[str]:
+    """Extrai PDFs e documentos (.docx, .odt) priorizados por relevância (edital/chamada/cronograma)."""
+    pdfs = extract_pdf_links(html_text, base_url)
+    if not html_text:
+        return pdfs
+    soup = BeautifulSoup(html_text, "lxml")
+    seen = set(pdfs)
+    extras: list[tuple[str, str]] = []
+    for a in soup.select("a[href]"):
+        href = resolve_url(base_url, unwrap_safelink(a.get("href")))
+        if not href or href in seen:
+            continue
+        if re.search(r"\.(?:docx?|odt)(?:[/?#]|$)", href, re.IGNORECASE):
+            seen.add(href)
+            extras.append((href, normalize_ws(a.get_text(" ", strip=True))))
+    extras.sort(key=lambda kv: _pdf_priority_key(kv[0], kv[1]))
+    return pdfs + [u for u, _ in extras]
 
 
 _SUBPAGE_KEEP_RE = re.compile(
@@ -585,34 +788,34 @@ def extract_detail_bundle(
 ) -> dict[str, Any]:
     res = safe_request_page_us(url, use_browser_fallback=use_browser_fallback)
     if not res.get("ok"):
-        return {"ok": False, "url": url, "title": fallback_title, "summary": "", "text": "", "pdfs": [], "deadline": None}
+        return {"ok": False, "url": url, "title": fallback_title, "summary": "", "text": "", "pdfs": [], "deadline": None, "valor_financiado": None}
     html = res["html"]
     final_url = res.get("final_url") or url
     title = extract_meta_title(html) or fallback_title
-    summary = extract_page_summary(html, max_chars=1200)
     struct_txt = extract_structured_page_text(html)
     pdfs = extract_pdf_links(html, final_url)
+    docs = extract_doc_links(html, final_url)
     dl = extract_submission_deadline_strict(struct_txt)
     val = parse_money_text(struct_txt, pais_origem=pais_origem)
 
-    # Inspeciona PDFs priorizados (edital/chamada/retificação antes de resultados) se prazo, valor ou texto ainda faltarem
-    inspected_pdfs: set[str] = set()
-    for pdf_u in pdfs[:4]:
-        if dl is not None and val is not None and len(struct_txt) >= 600:
+    # Inspeciona TODOS os documentos/PDFs priorizados (até 6 por edital, 25 págs.) quando faltar prazo, valor ou resumo suficiente
+    inspected_docs: set[str] = set()
+    for doc_u in docs[:6]:
+        if dl is not None and val is not None and len(struct_txt) >= 800:
             break
-        inspected_pdfs.add(pdf_u)
-        pdf_txt = extract_text_from_pdf_url(pdf_u, max_pages=20)
-        if not pdf_txt:
+        inspected_docs.add(doc_u)
+        doc_txt = extract_text_from_doc_url(doc_u, max_pages=25)
+        if not doc_txt:
             continue
-        struct_txt = f"{struct_txt}\n\n[Documento PDF]: {pdf_txt[:20000]}"
+        struct_txt = f"{struct_txt}\n\n[Documento Anexo]: {doc_txt[:22000]}"
         if dl is None:
-            dl = extract_submission_deadline_strict(pdf_txt)
+            dl = extract_submission_deadline_strict(doc_txt)
         if val is None:
-            val = parse_money_text(pdf_txt, pais_origem=pais_origem)
+            val = parse_money_text(doc_txt, pais_origem=pais_origem)
 
-    # Se ainda faltam prazo ou valor, segue até 2 sub-páginas/abas do mesmo domínio (ex: /solicitation, /cronograma, /recursos)
+    # Segue até 3 sub-páginas/abas do mesmo domínio (ex: /solicitation, /cronograma, /anexos)
     if follow_subpages and (dl is None or val is None):
-        for sub in extract_subpage_links(html, final_url, max_links=2):
+        for sub in extract_subpage_links(html, final_url, max_links=3):
             sub_res = safe_request_page_us(sub["href"], use_browser_fallback=False)
             if not sub_res.get("ok"):
                 continue
@@ -625,20 +828,16 @@ def extract_detail_bundle(
                     dl = extract_submission_deadline_strict(sub_txt)
                 if val is None:
                     val = parse_money_text(sub_txt, pais_origem=pais_origem)
-                if len(summary) < 120:
-                    sub_sum = extract_page_summary(sub_html, max_chars=1200)
-                    if len(sub_sum) > len(summary):
-                        summary = sub_sum
-            sub_pdfs = extract_pdf_links(sub_html, sub_final)
-            for spdf in sub_pdfs[:2]:
-                if spdf not in pdfs:
-                    pdfs.append(spdf)
-                if spdf in inspected_pdfs or (dl is not None and val is not None):
+            sub_docs = extract_doc_links(sub_html, sub_final)
+            for sdoc in sub_docs[:3]:
+                if sdoc not in pdfs and re.search(r"\.pdf(?:[/?#]|$)", sdoc, re.IGNORECASE):
+                    pdfs.append(sdoc)
+                if sdoc in inspected_docs or (dl is not None and val is not None):
                     continue
-                inspected_pdfs.add(spdf)
-                ptxt = extract_text_from_pdf_url(spdf, max_pages=20)
+                inspected_docs.add(sdoc)
+                ptxt = extract_text_from_doc_url(sdoc, max_pages=25)
                 if ptxt:
-                    struct_txt = f"{struct_txt}\n\n[Documento PDF]: {ptxt[:20000]}"
+                    struct_txt = f"{struct_txt}\n\n[Documento Anexo]: {ptxt[:22000]}"
                     if dl is None:
                         dl = extract_submission_deadline_strict(ptxt)
                     if val is None:
@@ -653,15 +852,21 @@ def extract_detail_bundle(
             struct_txt = f"{struct_txt}\n\n{img_txt[:6000]}"
             if dl is None:
                 dl = extract_submission_deadline_strict(img_txt)
+            if val is None:
+                val = parse_money_text(img_txt, pais_origem=pais_origem)
+
+    # Só depois de ler toda a página, anexos e subpáginas, busca o melhor objeto/resumo
+    summary = extract_best_summary(struct_txt, html_text=html, title=title, max_chars=900)
 
     return {
         "ok": True,
         "url": final_url,
         "title": title,
         "summary": summary,
-        "text": struct_txt[:45000],
+        "text": struct_txt[:50000],
         "pdfs": pdfs,
         "deadline": dl.isoformat() if dl else None,
+        "valor_financiado": val,
         "html": html,
     }
 

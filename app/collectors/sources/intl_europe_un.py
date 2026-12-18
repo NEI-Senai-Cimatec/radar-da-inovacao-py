@@ -1,6 +1,7 @@
 """Coletores multilaterais e europeus: UNDP Brasil, DAAD Brasil, Alexander von Humboldt e World Bank."""
 from __future__ import annotations
 
+from datetime import date
 import json
 import re
 import time
@@ -11,6 +12,8 @@ from bs4 import BeautifulSoup
 
 from app.collectors.transport import (
     build_scrape_headers,
+    extract_best_summary,
+    extract_detail_bundle,
     extract_meta_title,
     extract_page_summary,
     extract_structured_page_text,
@@ -21,7 +24,7 @@ from app.collectors.transport import (
     resolve_url,
     safe_request_page,
 )
-from app.domain.schedule import extract_submission_deadline_strict
+from app.domain.schedule import MONTHS_ALL, extract_submission_deadline_strict, mk_date
 from app.domain.status import parse_date_safe, status_today
 from app.domain.text_search import normalize_ws
 
@@ -190,28 +193,67 @@ def collect_humboldt(source_row: dict[str, Any], max_pages: int = 5, max_records
             det_url = resolve_url(base_url, a_el.get("href")) if a_el else base_url
             meta_txt = normalize_ws(art.select_one(".teaser__text").get_text(" ", strip=True)) if art.select_one(".teaser__text") else ""
             dl = None
+            val_eur = None
             is_fc = False
             desc = meta_txt or tit
-            det = safe_request_page(det_url, timeout=20.0, use_browser_fallback=False)
-            if det.get("ok"):
-                struct_txt = extract_structured_page_text(det["html"])
-                dl = extract_submission_deadline_strict(struct_txt)
+            struct_txt = ""
+            obs = None
+            pdf_u = None
+            bun = extract_detail_bundle(det_url, fallback_title=tit, use_browser_fallback=False, pais_origem="Alemanha", follow_subpages=True)
+            if bun.get("ok"):
+                struct_txt = bun.get("text") or ""
+                dl = parse_date_safe(bun["deadline"]) if bun.get("deadline") else extract_submission_deadline_strict(struct_txt)
+                # Datas recorrentes anuais sem ano explícito (ex: "closing dates are 15 April and 15 September")
+                if dl is None:
+                    m_rec = re.findall(
+                        r"(?:closing\s+dates?|deadlines?|applications?\s+due)[^.\n]{0,90}?\b(\d{1,2})\s+(january|february|march|april|may|june|july|august|september|october|november|december)\b",
+                        struct_txt,
+                        re.IGNORECASE,
+                    )
+                    today = status_today()
+                    future_rec: list[date] = []
+                    for day_s, mon_s in m_rec:
+                        mon = MONTHS_ALL.get(mon_s.lower())
+                        if not mon:
+                            continue
+                        for yr in (today.year, today.year + 1):
+                            cand_d = mk_date(day_s, mon, yr)
+                            if cand_d and cand_d >= today:
+                                future_rec.append(cand_d)
+                                break
+                    if future_rec:
+                        dl = min(future_rec)
+                val_eur = bun.get("valor_financiado") or parse_money_text(struct_txt, pais_origem="Alemanha")
                 is_fc = bool(re.search(r"at any time|continuous|rolling basis|no closing date", struct_txt, re.IGNORECASE)) and dl is None
-                desc = extract_page_summary(det["html"], max_chars=700) or meta_txt or tit
+                desc = bun.get("summary") or extract_best_summary(struct_txt, html_text=bun.get("html") or "", title=tit, max_chars=700) or meta_txt or tit
+                if bun.get("pdfs"):
+                    pdf_u = bun["pdfs"][0]
+                m_reopen = re.search(
+                    r"(?:re)?open(?:s|ing)?\s+(?:in|from)\s+(january|february|march|april|may|june|july|august|september|october|november|december)\s+(20\d{2})",
+                    struct_txt,
+                    re.IGNORECASE,
+                )
+                if dl is None and m_reopen:
+                    obs = f"Próxima abertura prevista: {m_reopen.group(1)} {m_reopen.group(2)} (sem data final de encerramento publicada ainda)."
             records.append(make_base_record(
                 id_registro=make_id("humboldt", tit, det_url),
                 entidade="Alexander von Humboldt Foundation",
                 pais_origem="Alemanha",
                 titulo=tit,
-                descricao_resumida=desc,
+                descricao_resumida=desc[:700],
+                descricao_completa=struct_txt[:4000] if struct_txt else None,
+                texto_bruto=struct_txt[:30000] if struct_txt else None,
                 tipo_oportunidade="Prêmio" if f_param == "award" else "Bolsas",
                 instituicao_financiadora="Alexander von Humboldt Foundation",
+                valor_financiado=val_eur,
                 moeda="EUR",
                 data_limite=dl.isoformat() if dl else None,
                 fluxo_continuo=1 if is_fc else 0,
-                status_oportunidade="aberto" if (is_fc or (dl and dl >= status_today())) else "aberto",
+                status_oportunidade="aberto" if (is_fc or (dl and dl >= status_today())) else ("desconhecido" if obs else "aberto"),
                 link_origem=base_url,
                 link_detalhe=det_url,
+                link_documento_pdf=pdf_u,
+                observacoes=obs,
                 idioma="en",
                 localidade="Alemanha",
                 fonte_oficial="humboldt",

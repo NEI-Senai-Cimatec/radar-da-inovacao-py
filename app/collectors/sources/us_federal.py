@@ -10,6 +10,7 @@ from bs4 import BeautifulSoup
 
 from app.collectors.transport import (
     build_scrape_headers,
+    extract_best_summary,
     extract_candidate_links,
     extract_detail_bundle,
     extract_keywords_simple,
@@ -313,23 +314,24 @@ def collect_doe_ascr(source_row: dict[str, Any], max_pages: int = 5, max_records
             parent = a.find_parent(["p", "li", "div"])
             ctx_txt = normalize_ws(parent.get_text(" ", strip=True)) if parent else normalize_ws(a.get_text(" ", strip=True))
             dl = extract_submission_deadline_strict(ctx_txt)
-            val_fin = parse_money_text(ctx_txt)
+            val_fin = parse_money_text(ctx_txt, pais_origem="Estados Unidos")
             pdf_txt = ""
-            if val_fin is None or dl is None:
-                pdf_txt = extract_text_from_pdf_url(href, max_pages=4) or ""
+            if val_fin is None or dl is None or len(ctx_txt) < 400:
+                pdf_txt = extract_text_from_pdf_url(href, max_pages=22) or ""
                 if dl is None and pdf_txt:
                     dl = extract_submission_deadline_strict(pdf_txt)
                 if val_fin is None and pdf_txt:
-                    val_fin = parse_money_text(pdf_txt)
-            full_doe = f"{ctx_txt}\n\n{pdf_txt[:15000]}".strip() if pdf_txt else ctx_txt
+                    val_fin = parse_money_text(pdf_txt, pais_origem="Estados Unidos")
+            full_doe = f"{ctx_txt}\n\n{pdf_txt[:25000]}".strip() if pdf_txt else ctx_txt
+            doe_tit = f"{foa_id} - {normalize_ws(a.get_text(' ', strip=True))}"[:250]
             records.append(make_base_record(
                 id_registro=make_id("doe_ascr", foa_id),
                 entidade="DOE ASCR",
                 pais_origem="Estados Unidos",
-                titulo=f"{foa_id} - {normalize_ws(a.get_text(' ', strip=True))}"[:250],
-                descricao_resumida=ctx_txt[:700],
+                titulo=doe_tit,
+                descricao_resumida=extract_best_summary(full_doe, title=doe_tit, max_chars=700) or ctx_txt[:700],
                 descricao_completa=full_doe[:4000],
-                texto_bruto=full_doe[:20000],
+                texto_bruto=full_doe[:30000],
                 tipo_oportunidade="Fomento à pesquisa",
                 instituicao_financiadora="U.S. Department of Energy - Office of Science",
                 valor_financiado=val_fin,
@@ -351,6 +353,14 @@ def collect_doe_ascr(source_row: dict[str, Any], max_pages: int = 5, max_records
 
 
 def _extract_nsf_summary(bun: dict[str, Any], fallback_title: str = "") -> str:
+    best = extract_best_summary(
+        bun.get("text") or "",
+        html_text=bun.get("html") or "",
+        title=bun.get("title") or fallback_title,
+        max_chars=700,
+    )
+    if best and len(best) >= 55 and not re.search(r"PAPPG|Proposal\s*&\s*Award\s+Policies|Print\s+to\s+PDF", best, re.IGNORECASE):
+        return best
     html = bun.get("html") or ""
     if html:
         soup = BeautifulSoup(html, "lxml")
@@ -530,25 +540,29 @@ def _collect_doe_foa_gated(source_id: str, entidade: str, url: str, extra_area: 
 
     records: list[dict[str, Any]] = []
     for lk in (foa_links[:5] if foa_links else [{"href": url, "text": extract_meta_title(res["html"])}]):
-        bun = extract_detail_bundle(lk["href"], lk["text"])
+        bun = extract_detail_bundle(lk["href"], lk["text"], pais_origem="Estados Unidos", follow_subpages=True)
         if not bun["ok"]:
             continue
+        full_doe = bun.get("text") or ""
+        val_doe = bun.get("valor_financiado") or parse_money_text(full_doe, pais_origem="Estados Unidos")
         records.append(make_base_record(
             id_registro=make_id(source_id, bun["url"], bun["title"]),
             entidade=entidade,
             pais_origem="Estados Unidos",
             titulo=bun["title"],
-            descricao_resumida=bun["summary"] or bun["title"],
-            descricao_completa=bun["text"][:4000] if bun.get("text") else None,
-            texto_bruto=bun["text"][:30000] if bun.get("text") else None,
+            descricao_resumida=bun["summary"] or extract_best_summary(full_doe, html_text=bun.get("html") or "", title=bun["title"], max_chars=700) or bun["title"],
+            descricao_completa=full_doe[:4000] if full_doe else None,
+            texto_bruto=full_doe[:35000] if full_doe else None,
             tipo_oportunidade="Fomento à pesquisa",
             area_tematica=extra_area,
             instituicao_financiadora="U.S. Department of Energy",
+            valor_financiado=val_doe,
             moeda="USD",
             data_limite=bun.get("deadline"),
             status_oportunidade="aberto" if bun.get("deadline") else "desconhecido",
             link_origem=url,
             link_detalhe=bun["url"],
+            link_documento_pdf=bun["pdfs"][0] if bun.get("pdfs") else None,
             idioma="en",
             fonte_oficial=source_id,
         ))

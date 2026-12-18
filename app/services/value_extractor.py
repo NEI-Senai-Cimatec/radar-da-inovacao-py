@@ -13,7 +13,7 @@ _CURRENCY_RE = re.compile(
     r"(?:\s*(?:-|a|até|to)\s*(?:R\$|US\$|U\$|€|£|\$)?\s*\d[\d.,]*)?"
     r"\s*(?P<mult>bilh(?:ão|ões|oes)|milh(?:ão|ões|oes)|billion|million|thousand|\bmil\b|[MBK](?![a-zA-Z]))?"
     r"|"
-    r"(?P<num2>\d[\d.,]*)\s*(?P<mult2>bilh(?:ão|ões|oes)|milh(?:ão|ões|oes)|billion|million|thousand)\s*(?P<cur2>EUR|USD|BRL|GBP|reais|euros|d[oó]lares)"
+    r"(?P<num2>\d[\d.,]*)\s*(?:(?P<mult2>bilh(?:ão|ões|oes)|milh(?:ão|ões|oes)|billion|million|thousand|\bmil\b)\s+)?(?P<cur2>EUR|USD|BRL|GBP|reais|euros|d[oó]lares)"
     r")",
     re.IGNORECASE,
 )
@@ -27,7 +27,8 @@ _POS_CTX_RE = re.compile(
     r"expected\s+project\s+funding|estimated\s+total\s+program\s+funding|total\s+estimated\s+funding|estimated\s+funding|"
     r"anticipated\s+funding(?:\s+amount)?|program\s+budget|funding\s+ceiling|contract\s+ceiling|funding\s+available|"
     r"award\s+ceiling|award\s+amount|maximum\s+(?:eu\s+|esa\s+)?contribution|contribution\s+per\s+project|indicative\s+budget|"
-    r"maximum\s+(?:award|funding)|total\s+funding|program\s+funding|total\s+budget|limited\s+to|prize|fellowship|stipend|"
+    r"maximum\s+(?:award|funding)|total\s+funding|program\s+funding|total\s+budget|limited\s+to|prize|fellowship|stipend|scholarship|"
+    r"monthly\s+(?:fellowship|allowance|stipend)|grant\s+of|amount\s+(?:is|of|to)|funding\s+per|"
     r"activity\s+cost|eligible\s+cost|co-?funding|supplemental\s+funding|funding\s+of|budget\s+of|available\s+funding|worth|up\s+to)",
     re.IGNORECASE,
 )

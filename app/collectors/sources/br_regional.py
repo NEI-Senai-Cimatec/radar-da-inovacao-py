@@ -9,9 +9,12 @@ from bs4 import BeautifulSoup
 
 from app.collectors.transport import (
     build_scrape_headers,
+    extract_best_summary,
     extract_candidate_links,
+    extract_detail_bundle,
     extract_pdf_links,
     extract_structured_page_text,
+    extract_text_from_doc_url,
     extract_text_from_pdf_url,
     make_base_record,
     make_id,
@@ -46,20 +49,24 @@ def collect_bnb_fundeci(source_row: dict[str, Any], max_pages: int = 3, max_reco
         dl = None
         val = None
         pdf_u = None
-        if len(records) < 6:
-            det = safe_request_page(href, use_browser_fallback=True)
-            if det.get("ok"):
-                txt = extract_structured_page_text(det["html"])
-                dl = extract_submission_deadline_strict(txt)
-                val = parse_money_text(txt)
-                pdfs = extract_pdf_links(det["html"], href)
-                pdf_u = pdfs[0] if pdfs else None
+        full_txt = tit
+        best_sum = tit
+        bun = extract_detail_bundle(href, fallback_title=tit, use_browser_fallback=True, pais_origem="Brasil", follow_subpages=True)
+        if bun.get("ok"):
+            full_txt = bun.get("text") or tit
+            best_sum = bun.get("summary") or extract_best_summary(full_txt, html_text=bun.get("html") or "", title=tit, max_chars=700) or tit
+            dl = parse_date_safe(bun["deadline"]) if bun.get("deadline") else extract_submission_deadline_strict(full_txt)
+            val = bun.get("valor_financiado") or parse_money_text(full_txt, pais_origem="Brasil")
+            pdfs = bun.get("pdfs") or []
+            pdf_u = pdfs[0] if pdfs else None
         records.append(make_base_record(
             id_registro=make_id("bnb_fundeci", href, tit),
             entidade="BNB",
             pais_origem="Brasil",
             titulo=tit,
-            descricao_resumida=tit,
+            descricao_resumida=best_sum[:700],
+            descricao_completa=full_txt[:4000],
+            texto_bruto=full_txt[:40000],
             instituicao_financiadora="Banco do Nordeste - FUNDECI",
             valor_financiado=val,
             data_limite=dl.isoformat() if dl else None,
@@ -84,18 +91,48 @@ def collect_bnb_hubine(source_row: dict[str, Any], max_pages: int = 3, max_recor
         return {"records": [], "paginas": 0, "state": "erro_rede"}
 
     records: list[dict[str, Any]] = []
+    seen_hub: set[str] = set()
     for lk in extract_candidate_links(res["html"], url):
-        if (lk["href"].lower().endswith(".pdf") or re.search(r"edital|chamada|regulamento|sele[cç][aã]o|inscri", lk["text"], re.IGNORECASE)) and "coworking" not in lk["href"].lower():
+        if (re.search(r"\.pdf(?:[/?#]|$)", lk["href"], re.IGNORECASE) or re.search(r"edital|chamada|regulamento|sele[cç][aã]o|inscri", lk["text"], re.IGNORECASE)) and "coworking" not in lk["href"].lower():
+            if lk["href"] in seen_hub:
+                continue
+            seen_hub.add(lk["href"])
+            tit = lk["text"] or "Chamada Hubine BNB"
+            is_pdf = bool(re.search(r"\.pdf(?:[/?#]|$)", lk["href"], re.IGNORECASE))
+            full_txt = tit
+            dl = None
+            val = None
+            pdf_u = lk["href"] if is_pdf else None
+            if is_pdf:
+                ptxt = extract_text_from_doc_url(lk["href"], max_pages=20)
+                if ptxt:
+                    full_txt = ptxt
+                    dl = extract_submission_deadline_strict(ptxt)
+                    val = parse_money_text(ptxt, pais_origem="Brasil")
+            else:
+                bun = extract_detail_bundle(lk["href"], fallback_title=tit, use_browser_fallback=True, pais_origem="Brasil")
+                if bun.get("ok"):
+                    full_txt = bun.get("text") or tit
+                    dl = parse_date_safe(bun["deadline"]) if bun.get("deadline") else extract_submission_deadline_strict(full_txt)
+                    val = bun.get("valor_financiado") or parse_money_text(full_txt, pais_origem="Brasil")
+                    if bun.get("pdfs"):
+                        pdf_u = bun["pdfs"][0]
+            best_sum = extract_best_summary(full_txt, title=tit, max_chars=700) or tit
             records.append(make_base_record(
-                id_registro=make_id("bnb_hubine", lk["href"], lk["text"]),
+                id_registro=make_id("bnb_hubine", lk["href"], tit),
                 entidade="BNB",
                 pais_origem="Brasil",
-                titulo=lk["text"] or "Chamada Hubine BNB",
-                descricao_resumida=lk["text"] or "Chamada Hubine BNB",
+                titulo=tit,
+                descricao_resumida=best_sum[:700],
+                descricao_completa=full_txt[:4000] if full_txt else None,
+                texto_bruto=full_txt[:30000] if full_txt else None,
                 instituicao_financiadora="Banco do Nordeste - Hubine",
+                valor_financiado=val,
+                data_limite=dl.isoformat() if dl else None,
+                status_oportunidade="aberto" if (dl and dl >= status_today()) else "desconhecido",
                 link_origem=url,
                 link_detalhe=lk["href"],
-                link_documento_pdf=lk["href"] if lk["href"].lower().endswith(".pdf") else None,
+                link_documento_pdf=pdf_u,
                 idioma="pt",
                 localidade="Nordeste",
                 fonte_oficial="bnb_hubine",
@@ -347,25 +384,60 @@ def collect_fapesp(source_row: dict[str, Any], max_pages: int = 3, max_records: 
     res = safe_request_page(url, use_browser_fallback=True)
     if not res.get("ok"):
         return {"records": [], "paginas": 0, "state": "erro_rede"}
+    soup_fp = BeautifulSoup(res["html"], "lxml")
+    main_links = soup_fp.select("main a[href], article a[href]")
+    cands = (
+        [{"href": resolve_url(url, a.get("href")), "text": normalize_ws(a.get_text(" ", strip=True))} for a in main_links]
+        if main_links
+        else extract_candidate_links(res["html"], url)
+    )
     records: list[dict[str, Any]] = []
-    for lk in extract_candidate_links(res["html"], url):
-        if re.search(r"fapesp\.br/\d{4,6}|pipe|pite|chamada|edital", lk["href"], re.IGNORECASE) and len(lk["text"]) >= 15:
-            records.append(make_base_record(
-                id_registro=make_id("fapesp", lk["href"], lk["text"]),
-                entidade="FAPESP",
-                pais_origem="Brasil",
-                titulo=lk["text"],
-                descricao_resumida=lk["text"],
-                instituicao_financiadora="FAPESP",
-                status_oportunidade="aberto",
-                link_origem=url,
-                link_detalhe=lk["href"],
-                idioma="pt",
-                localidade="São Paulo",
-                fonte_oficial="fapesp",
-            ))
-            if len(records) >= max_records:
-                break
+    seen_urls: set[str] = set()
+    for lk in cands:
+        href = lk.get("href") or ""
+        tit = lk.get("text") or ""
+        if not (re.search(r"fapesp\.br/\d{4,6}/?$|pipe|pite|chamada|edital", href, re.IGNORECASE) and len(tit) >= 15):
+            continue
+        if href in seen_urls or re.search(r"/chamadas/?$|estrategias-de-fomento|/2185/chamadas|comosubmeter|execucao|auxilios/", href, re.IGNORECASE):
+            continue
+        seen_urls.add(href)
+        tit = lk["text"]
+        full_txt = tit
+        best_sum = tit
+        dl = None
+        val_fin = None
+        pdf_u = None
+        det_url = href
+        bun = extract_detail_bundle(href, fallback_title=tit, use_browser_fallback=True, pais_origem="Brasil", follow_subpages=True)
+        if bun.get("ok"):
+            det_url = bun.get("url") or href
+            full_txt = bun.get("text") or tit
+            best_sum = bun.get("summary") or extract_best_summary(full_txt, html_text=bun.get("html") or "", title=tit, max_chars=700) or tit
+            dl = parse_date_safe(bun["deadline"]) if bun.get("deadline") else extract_submission_deadline_strict(full_txt)
+            val_fin = bun.get("valor_financiado") or parse_money_text(full_txt, pais_origem="Brasil")
+            if bun.get("pdfs"):
+                pdf_u = bun["pdfs"][0]
+        records.append(make_base_record(
+            id_registro=make_id("fapesp", href, tit),
+            entidade="FAPESP",
+            pais_origem="Brasil",
+            titulo=tit,
+            descricao_resumida=best_sum[:700],
+            descricao_completa=full_txt[:4000] if full_txt else None,
+            texto_bruto=full_txt[:40000] if full_txt else None,
+            instituicao_financiadora="FAPESP",
+            valor_financiado=val_fin,
+            data_limite=dl.isoformat() if dl else None,
+            status_oportunidade="aberto" if (not dl or dl >= status_today()) else "encerrado",
+            link_origem=url,
+            link_detalhe=det_url,
+            link_documento_pdf=pdf_u,
+            idioma="pt",
+            localidade="São Paulo",
+            fonte_oficial="fapesp",
+        ))
+        if len(records) >= max_records:
+            break
     return {"records": records, "paginas": 1, "state": "sucesso" if records else "vazio_confirmado"}
 
 

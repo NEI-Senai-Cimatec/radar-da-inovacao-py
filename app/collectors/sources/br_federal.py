@@ -11,12 +11,15 @@ from bs4 import BeautifulSoup
 
 from app.collectors.transport import (
     build_scrape_headers,
+    extract_best_summary,
     extract_candidate_links,
+    extract_detail_bundle,
     extract_pdf_links,
     extract_structured_page_text,
     extract_text_from_pdf_url,
     make_base_record,
     make_id,
+    parse_money_text,
     resolve_url,
     safe_request_page,
 )
@@ -324,18 +327,20 @@ def collect_embrapii(source_row: dict[str, Any], max_pages: int = 3, max_records
             continue
         seen.add(det_u)
 
-        det = safe_request_page(det_u, use_browser_fallback=False)
+        bun = extract_detail_bundle(det_u, fallback_title=tit, use_browser_fallback=False, pais_origem="Brasil", follow_subpages=True)
         desc = tit
+        full_txt = tit
         dl = None
+        val_fin = None
         pdfs: list[str] = []
         st_of = "aberto"
-        if det.get("ok"):
-            sd = BeautifulSoup(det["html"], "lxml")
-            desc = normalize_ws(" ".join(p.get_text(" ", strip=True) for p in sd.select(".chamadas-publicas-content p"))) or tit
-            txt = extract_structured_page_text(det["html"])
-            dl = extract_submission_deadline_strict(txt)
-            pdfs = extract_pdf_links(det["html"], det_u)
-            if re.search(r"adiamento do cronograma|chamada suspensa", txt, re.IGNORECASE):
+        if bun.get("ok"):
+            full_txt = bun.get("text") or tit
+            desc = bun.get("summary") or extract_best_summary(full_txt, html_text=bun.get("html") or "", title=tit, max_chars=700) or tit
+            dl = parse_date_safe(bun["deadline"]) if bun.get("deadline") else extract_submission_deadline_strict(full_txt)
+            val_fin = bun.get("valor_financiado") or parse_money_text(full_txt, pais_origem="Brasil")
+            pdfs = bun.get("pdfs") or []
+            if re.search(r"adiamento do cronograma|chamada suspensa", full_txt, re.IGNORECASE):
                 st_of = "suspenso"
 
         records.append(make_base_record(
@@ -344,9 +349,11 @@ def collect_embrapii(source_row: dict[str, Any], max_pages: int = 3, max_records
             pais_origem="Brasil",
             titulo=tit,
             descricao_resumida=desc[:700],
-            descricao_completa=desc[:4000],
+            descricao_completa=full_txt[:4000],
+            texto_bruto=full_txt[:40000],
             tipo_oportunidade="Fomento à pesquisa",
             instituicao_financiadora="EMBRAPII",
+            valor_financiado=val_fin,
             data_limite=dl.isoformat() if dl else None,
             status_oportunidade=st_of if st_of != "aberto" else ("aberto" if (dl and dl >= status_today()) else "desconhecido"),
             status_oficial=st_of,
