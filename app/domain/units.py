@@ -445,8 +445,9 @@ def build_svg_radar_html(open_elig_rows: list[dict[str, Any]], vf_band: str = ""
     rings = []
     for f in (0.32, 0.55, 0.78, 1.0):
         is_outer = f == 1.0
+        dash = "" if is_outer else 'stroke-dasharray="3 4"'
         rings.append(
-            f'<circle cx="{C}" cy="{C}" r="{R * f:.1f}" fill="none" stroke="rgba(255,255,255,{0.35 if is_outer else 0.16:.2f})" stroke-width="1" {"" if is_outer else "stroke-dasharray=\"3 4\""}/>'
+            f'<circle cx="{C}" cy="{C}" r="{R * f:.1f}" fill="none" stroke="rgba(255,255,255,{0.35 if is_outer else 0.16:.2f})" stroke-width="1" {dash}/>'
         )
     spokes = []
     for i in range(N):
