@@ -216,6 +216,10 @@ class DevEventoReq(BaseModel):
     nome: str
     sigla: str = ""
     area: str = ""
+    assunto: str = ""
+    participantes: str = ""
+    modalidade: str = ""
+    instituicao_organizadora: str = ""
     data_evento: str = ""
     prazo_submissao: str = ""
     local_evento: str = ""
@@ -226,6 +230,16 @@ class DevEventoReq(BaseModel):
 @router.get("/eventos")
 def list_dev_eventos(user: dict[str, Any] = Depends(require_developer)) -> dict[str, Any]:
     return {"items": list_eventos(get_db())}
+
+
+@router.post("/eventos/collect")
+def collect_dev_eventos(user: dict[str, Any] = Depends(require_developer)) -> dict[str, Any]:
+    from app.collectors.events_collector import collect_all_eventos
+
+    db = get_db()
+    res = collect_all_eventos(db)
+    log_user_access(db, user, "RASTREAR_EVENTOS", f"total={res['total_found']}, salvos={res['saved']}")
+    return {"success": True, **res}
 
 
 @router.post("/eventos")
@@ -242,6 +256,10 @@ def save_dev_evento(body: DevEventoReq, user: dict[str, Any] = Depends(require_d
             "nome": nome,
             "sigla": body.sigla,
             "area": body.area,
+            "assunto": body.assunto,
+            "participantes": body.participantes,
+            "modalidade": body.modalidade,
+            "instituicao_organizadora": body.instituicao_organizadora,
             "data_evento": body.data_evento,
             "prazo_submissao": body.prazo_submissao,
             "local_evento": body.local_evento,

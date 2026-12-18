@@ -133,3 +133,50 @@ def test_liferay_pdf_uuid_and_finep_docs_extraction():
     assert extract_submission_deadline_strict(full_txt).isoformat() == "2027-03-15"
     assert parse_money_text("Bolsa mensal de 3 mil euros para pesquisa na Alemanha", "Alemanha") == 3000.0
     assert parse_money_text("The monthly fellowship amount is €3,000 plus benefits.", "Alemanha") == 3000.0
+
+
+def test_events_upsert_and_helpers(tmp_path):
+    from app.db.connection import Database
+    from app.db.schema import init_database
+    from app.db.repository import list_eventos, upsert_evento, upsert_tracked_eventos
+    from app.collectors.events_collector import _extract_date_period, _extract_modality, _extract_participants
+
+    assert "18 a 21/05/2027" in (_extract_date_period("Vitória/ES, 18 a 21/05/2027.") or "")
+    assert _extract_modality("Evento Híbrido (Virtual e Presencial)") == "Híbrido (Virtual e Presencial)"
+    assert "pesquisadores" in _extract_participants("Voltado a pesquisadores e docentes de inovação.", "Padrão").lower()
+
+    db = init_database(Database(db_path=str(tmp_path / "ev_test.sqlite"), database_url=""))
+    res = upsert_tracked_eventos(db, [{
+        "nome": "XI ENEI 2027",
+        "sigla": "XI ENEI",
+        "area": "Economia Industrial",
+        "assunto": "Inovação e CT&I",
+        "participantes": "Pesquisadores e docentes",
+        "modalidade": "Presencial",
+        "instituicao_organizadora": "ABEIN / UFES",
+        "data_evento": "18 a 21/05/2027",
+        "prazo_submissao": "01/02/2027",
+        "local_evento": "Vitória/ES",
+        "url": "http://www.abein.org/pagina.php?slug=xi-enei-2027",
+        "descricao": "Encontro Nacional de Economia Industrial e Inovação",
+        "fonte_url": "http://www.abein.org/pagina.php?slug=xi-enei-2027",
+    }])
+    assert res["saved"] == 1
+    items = list_eventos(db)
+    assert len(items) == 1
+    assert items[0]["assunto"] == "Inovação e CT&I"
+
+    # Manual edit by developer is preserved on subsequent auto-collect
+    upsert_evento(db, {
+        "id": items[0]["id"],
+        "nome": "XI ENEI 2027 (Editado)",
+        "url": "http://www.abein.org/pagina.php?slug=xi-enei-2027",
+        "fonte_url": "http://www.abein.org/pagina.php?slug=xi-enei-2027",
+        "criado_por": "dev@cimatec.br",
+    })
+    res2 = upsert_tracked_eventos(db, [{
+        "nome": "XI ENEI 2027",
+        "fonte_url": "http://www.abein.org/pagina.php?slug=xi-enei-2027",
+    }])
+    assert res2["saved"] == 0
+    assert list_eventos(db)[0]["nome"] == "XI ENEI 2027 (Editado)"

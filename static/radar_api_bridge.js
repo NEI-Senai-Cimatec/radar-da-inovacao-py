@@ -226,7 +226,7 @@
     var q = (el("v12_congressos_search") ? el("v12_congressos_search").value : "").trim().toLowerCase();
     var items = UNIVERSIDADE_CONGRESSOS.filter(function (c) {
       if (!q) return true;
-      var hay = [c.nome, c.sigla, c.area, c.local_evento, c.data_evento, c.prazo_submissao].join(" ").toLowerCase();
+      var hay = [c.nome, c.sigla, c.area, c.assunto, c.participantes, c.instituicao_organizadora, c.modalidade, c.local_evento, c.data_evento, c.prazo_submissao, c.descricao].join(" ").toLowerCase();
       return hay.indexOf(q) !== -1;
     });
     if (!items.length) {
@@ -240,18 +240,25 @@
     }
     wrap.innerHTML =
       '<table class="table table-hover align-middle"><thead><tr>' +
-      "<th>Congresso / Evento</th><th>Área</th><th>Data / Período</th><th>Submissão</th><th>Local</th><th>Link</th>" +
+      "<th>Congresso / Evento</th><th>Assunto / Área</th><th>Participantes / Público</th><th>Data / Modalidade</th><th>Submissão</th><th>Local</th><th>Link</th>" +
       "</tr></thead><tbody>" +
       items.map(function (c) {
         var linkHtml = c.url
           ? '<a class="b sm" href="' + esc(c.url) + '" target="_blank" rel="noopener">Acessar</a>'
           : '<span class="text-muted small">-</span>';
+        var topicParts = [];
+        if (c.area) topicParts.push('<span class="badge bg-primary-subtle text-primary-emphasis border">' + esc(c.area) + "</span>");
+        if (c.assunto) topicParts.push('<div class="small mt-1">' + esc(c.assunto) + "</div>");
+        var dateCell = esc(c.data_evento || "-") + (c.modalidade ? '<div class="small text-muted">' + esc(c.modalidade) + "</div>" : "");
         return (
           "<tr>" +
-          "<td><b>" + esc(c.nome || "-") + "</b>" + (c.sigla ? ' <span class="badge bg-light text-dark border">' + esc(c.sigla) + "</span>" : "") +
-          (c.descricao ? '<div class="small text-muted">' + esc(c.descricao) + "</div>" : "") + "</td>" +
-          "<td>" + esc(c.area || "-") + "</td>" +
-          "<td>" + esc(c.data_evento || "-") + "</td>" +
+          "<td><b>" + esc(c.nome || "-") + "</b>" +
+          (c.sigla ? ' <span class="badge bg-light text-dark border">' + esc(c.sigla) + "</span>" : "") +
+          (c.instituicao_organizadora ? ' <span class="small text-muted">· ' + esc(c.instituicao_organizadora) + "</span>" : "") +
+          (c.descricao ? '<div class="small text-muted mt-1">' + esc(c.descricao) + "</div>" : "") + "</td>" +
+          "<td>" + (topicParts.length ? topicParts.join("") : "-") + "</td>" +
+          '<td class="small">' + esc(c.participantes || "-") + "</td>" +
+          "<td>" + dateCell + "</td>" +
           "<td>" + esc(c.prazo_submissao || "-") + "</td>" +
           "<td>" + esc(c.local_evento || "-") + "</td>" +
           "<td>" + linkHtml + "</td>" +
@@ -861,12 +868,13 @@
     }
     box.innerHTML =
       '<table class="table table-sm table-hover align-middle"><thead><tr>' +
-      "<th>Evento / Congresso</th><th>Área</th><th>Data</th><th>Submissão</th><th>Local</th><th>Ações</th>" +
+      "<th>Evento / Congresso</th><th>Área / Assunto</th><th>Participantes</th><th>Data</th><th>Submissão</th><th>Local</th><th>Ações</th>" +
       "</tr></thead><tbody>" +
       STATE.devEventos.map(function (ev) {
         return (
           "<tr><td><b>" + esc(ev.nome) + "</b>" + (ev.sigla ? ' <span class="badge bg-light text-dark border">' + esc(ev.sigla) + "</span>" : "") + "</td>" +
-          "<td>" + esc(ev.area || "-") + "</td>" +
+          '<td class="small">' + esc(ev.assunto || ev.area || "-") + "</td>" +
+          '<td class="small">' + esc(ev.participantes || "-") + "</td>" +
           "<td>" + esc(ev.data_evento || "-") + "</td>" +
           "<td>" + esc(ev.prazo_submissao || "-") + "</td>" +
           "<td>" + esc(ev.local_evento || "-") + "</td>" +
@@ -888,6 +896,10 @@
     el("dev_ev_nome").value = isEdit ? (row.nome || "") : "";
     el("dev_ev_sigla").value = isEdit ? (row.sigla || "") : "";
     el("dev_ev_area").value = isEdit ? (row.area || "") : "";
+    if (el("dev_ev_assunto")) el("dev_ev_assunto").value = isEdit ? (row.assunto || "") : "";
+    if (el("dev_ev_participantes")) el("dev_ev_participantes").value = isEdit ? (row.participantes || "") : "";
+    if (el("dev_ev_modalidade")) el("dev_ev_modalidade").value = isEdit ? (row.modalidade || "") : "";
+    if (el("dev_ev_instituicao")) el("dev_ev_instituicao").value = isEdit ? (row.instituicao_organizadora || "") : "";
     el("dev_ev_data").value = isEdit ? (row.data_evento || "") : "";
     el("dev_ev_prazo").value = isEdit ? (row.prazo_submissao || "") : "";
     el("dev_ev_local").value = isEdit ? (row.local_evento || "") : "";
@@ -1479,6 +1491,21 @@
     if (el("dev_editais_search")) el("dev_editais_search").addEventListener("input", renderDevEditaisTable);
     if (el("btn_dev_open_add_edital")) el("btn_dev_open_add_edital").addEventListener("click", function () { openDevEditalModal(null); });
     if (el("btn_dev_open_add_evento")) el("btn_dev_open_add_evento").addEventListener("click", function () { openDevEventoModal(null); });
+    if (el("btn_dev_collect_eventos")) el("btn_dev_collect_eventos").addEventListener("click", async function () {
+      try {
+        setBusy(true, "Rastreando eventos acadêmicos...");
+        var cr = await apiFetch("/api/dev/eventos/collect", { method: "POST" });
+        emit("radar_toast", { message: "Rastreio concluído: " + (cr.saved || 0) + " evento(s) atualizado(s)." });
+        await refreshDevEventos();
+        if (STATE.activeUnit === "Universidade" && STATE.univSubTab === "congressos") {
+          await loadUniversidadeEventos();
+        }
+      } catch (err) {
+        emit("radar_toast", { message: err.message });
+      } finally {
+        setBusy(false);
+      }
+    });
     if (el("btn_dev_save_evento")) el("btn_dev_save_evento").addEventListener("click", async function () {
       try {
         var rawId = el("dev_ev_id").value;
@@ -1489,6 +1516,10 @@
             nome: el("dev_ev_nome").value,
             sigla: el("dev_ev_sigla").value,
             area: el("dev_ev_area").value,
+            assunto: el("dev_ev_assunto") ? el("dev_ev_assunto").value : "",
+            participantes: el("dev_ev_participantes") ? el("dev_ev_participantes").value : "",
+            modalidade: el("dev_ev_modalidade") ? el("dev_ev_modalidade").value : "",
+            instituicao_organizadora: el("dev_ev_instituicao") ? el("dev_ev_instituicao").value : "",
             data_evento: el("dev_ev_data").value,
             prazo_submissao: el("dev_ev_prazo").value,
             local_evento: el("dev_ev_local").value,

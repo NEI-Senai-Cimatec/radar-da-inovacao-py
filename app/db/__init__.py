@@ -23,6 +23,7 @@ from app.db.repository import (
     get_collection_throughput,
     list_eventos,
     upsert_evento,
+    upsert_tracked_eventos,
     delete_evento,
 )
 
@@ -52,5 +53,6 @@ __all__ = [
     "get_collection_throughput",
     "list_eventos",
     "upsert_evento",
+    "upsert_tracked_eventos",
     "delete_evento",
 ]
